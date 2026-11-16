@@ -657,14 +657,16 @@ fn named_type_to_ts(name: &str, arguments: Option<&[SimpleType]>, source: &str) 
         return format!(
             "Record<{}, {}>",
             simple_type_to_ts(key, source),
-            simple_type_to_ts(value, source)
+            optional_aware_ts(value, source)
         );
     }
 
     // Utilities are operations: TypeScript spells several of them differently.
     if let Some([target, ..]) = arguments {
-        let target = simple_type_to_ts(target, source);
+        let optional = target.is_optional();
+        let target = optional_aware_ts(target, source);
         match name {
+            "Keyof" if optional => return format!("keyof ({target})"),
             "Keyof" => return format!("keyof {target}"),
             "Required" => return format!("NonNullable<{target}>"),
             "Complete" => return format!("Required<{target}>"),
@@ -679,7 +681,7 @@ fn named_type_to_ts(name: &str, arguments: Option<&[SimpleType]>, source: &str) 
             "{base}<{}>",
             arguments
                 .iter()
-                .map(|value| simple_type_to_ts(value, source))
+                .map(|value| optional_aware_ts(value, source))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -1224,6 +1226,30 @@ const missingPresent: Present = undefined;
         assert!(out.contains(" * A user-facing profile."));
         assert!(out.contains("   * Name shown to users."));
         assert!(out.contains("  displayName: string;"));
+    }
+
+    #[test]
+    fn optional_generic_arguments_keep_their_optionality() {
+        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        let source = "type A = Arr<?T>; type B = Dict<string, ?T>; type C = Keyof<?T>;";
+        let tokens = Lexer::tokenize(source).unwrap();
+        let (ast, diagnostics) = Parser::parse(&tokens, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let rendered = ast
+            .iter()
+            .filter_map(|declaration| match declaration {
+                Declaration::Type { ty, .. } => Some(type_to_ts(&ty.0, source)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rendered,
+            [
+                "Arr<T | undefined>",
+                "Record<string, T | undefined>",
+                "keyof (T | undefined)",
+            ]
+        );
     }
 
     #[test]

@@ -3051,9 +3051,7 @@ fn substitute_owned_type(ty: &OwnedType, substitutions: &HashMap<&str, &OwnedTyp
         OwnedType::Array(inner) => {
             OwnedType::Array(Box::new(substitute_owned_type(inner, substitutions)))
         }
-        OwnedType::Optional(inner) => {
-            OwnedType::Optional(Box::new(substitute_owned_type(inner, substitutions)))
-        }
+        OwnedType::Optional(inner) => optional_type(substitute_owned_type(inner, substitutions)),
         OwnedType::Tuple(items) => OwnedType::Tuple(
             items
                 .iter()
