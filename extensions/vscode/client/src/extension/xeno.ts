@@ -5,6 +5,7 @@ import type {
     InspectRange,
     InspectResult,
     ModuleGraph,
+    TypeGraph,
 } from '../shared/protocol';
 
 interface RunOptions {
@@ -45,6 +46,21 @@ export async function moduleGraph(root: Uri): Promise<ModuleGraph> {
         modules: graph.modules.map((module) => ({
             ...module,
             absolutePath: stripVerbatimPrefix(module.absolutePath),
+        })),
+    };
+}
+
+/** Runs `xeno type-graph --json` in the given workspace folder. */
+export async function typeGraph(root: Uri): Promise<TypeGraph> {
+    const args = ['type-graph', '--json'];
+    const output = await runXeno(args, { scope: root, cwd: root.fsPath });
+    const graph = parseOutput(args, output, isTypeGraph);
+    return {
+        ...graph,
+        workspaceRoot: stripVerbatimPrefix(graph.workspaceRoot),
+        types: graph.types.map((type) => ({
+            ...type,
+            absolutePath: type.absolutePath && stripVerbatimPrefix(type.absolutePath),
         })),
     };
 }
@@ -212,6 +228,30 @@ function isModuleGraph(value: unknown): value is ModuleGraph {
         Array.isArray(value.imports) &&
         value.imports.every(
             (edge) => isObject(edge) && hasStrings(edge, 'importer', 'imported'),
+        )
+    );
+}
+
+const isStringOrNull = (value: unknown) =>
+    value === null || typeof value === 'string';
+
+function isTypeGraph(value: unknown): value is TypeGraph {
+    return (
+        isObject(value) &&
+        value.schemaVersion === 1 &&
+        hasStrings(value, 'workspaceRoot') &&
+        Array.isArray(value.types) &&
+        value.types.every(
+            (type) =>
+                isObject(type) &&
+                hasStrings(type, 'name') &&
+                isStringOrNull(type.module) &&
+                isStringOrNull(type.absolutePath) &&
+                hasNumbers(type, 'line', 'column'),
+        ) &&
+        Array.isArray(value.dependencies) &&
+        value.dependencies.every(
+            (edge) => isObject(edge) && hasStrings(edge, 'dependent', 'dependency'),
         )
     );
 }

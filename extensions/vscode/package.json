@@ -7,6 +7,9 @@
     "engines": {
         "vscode": "^1.75.0"
     },
+    "enabledApiProposals": [
+        "editorHoverVerbosityLevel"
+    ],
     "author": {
         "name": "WingSMC",
         "url": "https://github.com/WingSMC"
@@ -75,6 +78,12 @@
                 "icon": "$(json)"
             },
             {
+                "command": "xenomorph.showTypeGraph",
+                "title": "Show Type Graph",
+                "category": "Xenomorph",
+                "icon": "$(symbol-class)"
+            },
+            {
                 "command": "xenomorph.restartLsp",
                 "title": "Restart LSP Server",
                 "category": "Xenomorph",
@@ -130,12 +139,19 @@
                     "scope": "machine-overridable",
                     "description": "Parser executable name or path. The default resolves xeno from PATH."
                 },
+                "xenomorph.hover.verbosity": {
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0,
+                    "scope": "resource",
+                    "description": "How many levels of referenced types hovers unfold initially. The hover +/- buttons adjust from this level when the editor supports them."
+                },
                 "xenomorph.parser.timeout": {
                     "type": "number",
                     "default": 15000,
                     "minimum": 1000,
                     "scope": "resource",
-                    "description": "Maximum time in milliseconds for parse, debug, AST inspection, and module graph commands."
+                    "description": "Maximum time in milliseconds for parse, debug, AST inspection, module graph, and type graph commands."
                 },
                 "xenomorph.codeLens.enabled": {
                     "type": "boolean",
@@ -154,6 +170,11 @@
                 },
                 {
                     "command": "xenomorph.showModuleGraph",
+                    "when": "editorLangId == xenomorph",
+                    "group": "navigation"
+                },
+                {
+                    "command": "xenomorph.showTypeGraph",
                     "when": "editorLangId == xenomorph",
                     "group": "navigation"
                 }

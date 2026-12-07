@@ -74,7 +74,34 @@ export interface AstViewData {
     diagnostics: InspectDiagnostic[];
 }
 
-export type ViewKind = 'ast' | 'graph';
+/** A type node; built-in and plugin types have no `module`. */
+export interface TypeNode {
+    name: string;
+    module: string | null;
+    absolutePath: string | null;
+    line: number;
+    column: number;
+}
+
+export interface TypeDependency {
+    dependent: string;
+    dependency: string;
+}
+
+/** Output of `xeno type-graph --json`. */
+export interface TypeGraph {
+    schemaVersion: number;
+    workspaceRoot: string;
+    types: TypeNode[];
+    dependencies: TypeDependency[];
+}
+
+export interface TypeGraphViewData {
+    graph: TypeGraph;
+    roots: string[];
+}
+
+export type ViewKind = 'ast' | 'graph' | 'types';
 
 export interface RenderMessage<T> {
     type: 'render';
@@ -84,4 +111,4 @@ export interface RenderMessage<T> {
 export type WebviewMessage =
     | { type: 'ready' }
     | { type: 'reveal'; uri: string; range: InspectRange }
-    | { type: 'open'; path: string };
+    | { type: 'open'; path: string; position?: InspectPosition };

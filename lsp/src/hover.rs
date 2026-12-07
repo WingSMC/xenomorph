@@ -1,9 +1,256 @@
 use std::collections::HashMap;
 
 use xenomorph_common::{
+    module::types::DeclarationInfo,
     parser::{Annotation, Declaration, Expr, SimpleType, Type},
+    semantic::{OwnedField, OwnedType},
     TokenData,
 };
+
+/// A workspace declaration that hover can unfold, with its source annotations.
+pub struct Unfoldable {
+    pub info: DeclarationInfo,
+    pub annotations: String,
+}
+
+/// Renders declaration bodies with referenced workspace types unfolded a
+/// limited number of levels deep.
+pub struct Unfolder<'a> {
+    resolve: &'a dyn Fn(&str, &str) -> Option<Unfoldable>,
+    /// Whether a workspace type stayed folded at the depth limit.
+    pub folded: bool,
+    stack: Vec<(String, String)>,
+}
+
+impl<'a> Unfolder<'a> {
+    pub fn new(resolve: &'a dyn Fn(&str, &str) -> Option<Unfoldable>) -> Self {
+        Self {
+            resolve,
+            folded: false,
+            stack: Vec::new(),
+        }
+    }
+
+    pub fn body(&mut self, info: &DeclarationInfo, arguments: &[String], depth: usize) -> String {
+        let params = generic_substitutions(info, arguments, 0);
+        self.stack
+            .push((info.module_path.clone(), info.name.clone()));
+        let body = self.render(&info.semantic.body, &info.module_path, &params, depth, 0);
+        self.stack.pop();
+        body
+    }
+
+    fn render(
+        &mut self,
+        ty: &OwnedType,
+        module: &str,
+        params: &Params,
+        depth: usize,
+        indent: usize,
+    ) -> String {
+        let list = |this: &mut Self, items: &[OwnedType]| {
+            items
+                .iter()
+                .map(|item| this.render(item, module, params, depth, indent))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match ty {
+            OwnedType::Named { name, arguments } => {
+                match params.get(name).filter(|_| arguments.is_empty()) {
+                    Some(substitution) => reindent(substitution, indent),
+                    None => self.named(name, arguments, module, params, depth, indent),
+                }
+            }
+            OwnedType::Qualified {
+                module_path,
+                name,
+                arguments,
+            } => {
+                let name = module_path
+                    .as_deref()
+                    .map_or_else(|| name.clone(), |path| format!("{path}::{name}"));
+                match arguments.is_empty() {
+                    true => name,
+                    false => format!("{name}<{}>", list(self, arguments)),
+                }
+            }
+            OwnedType::Array(inner) => {
+                format!("{}[]", self.render(inner, module, params, depth, indent))
+            }
+            OwnedType::Optional(inner) => {
+                format!("?{}", self.render(inner, module, params, depth, indent))
+            }
+            OwnedType::Literal(literal) => literal.display_name(),
+            OwnedType::Tuple(items) => format!("[{}]", list(self, items)),
+            OwnedType::Set(set) => {
+                let element = set
+                    .element_type
+                    .as_deref()
+                    .map(|element| {
+                        format!("<{}>", self.render(element, module, params, depth, indent))
+                    })
+                    .unwrap_or_default();
+                let values = set.values.as_ref().map_or_else(String::new, |values| {
+                    let values = values.iter().map(|value| value.display_name());
+                    format!("[{}]", values.collect::<Vec<_>>().join(", "))
+                });
+                format!("set{element}{values}")
+            }
+            OwnedType::Struct(fields) => self.fields("", fields, module, params, depth, indent),
+            OwnedType::Enum(fields) => self.fields("enum ", fields, module, params, depth, indent),
+            OwnedType::Sum(items) => self.members("|", items, module, params, depth, indent),
+            OwnedType::Intersection(items) => {
+                self.members("&", items, module, params, depth, indent)
+            }
+            OwnedType::Generic { name, .. } => params
+                .get(name)
+                .map_or_else(|| name.clone(), |value| reindent(value, indent)),
+        }
+    }
+
+    fn named(
+        &mut self,
+        name: &str,
+        arguments: &[OwnedType],
+        module: &str,
+        params: &Params,
+        depth: usize,
+        indent: usize,
+    ) -> String {
+        let target = (self.resolve)(module, name).filter(|target| {
+            let key = (target.info.module_path.clone(), target.info.name.clone());
+            !self.stack.contains(&key)
+        });
+        let target = match target {
+            Some(target) if depth > 0 => target,
+            target => {
+                self.folded |= target.is_some();
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| self.render(argument, module, params, depth, indent))
+                    .collect::<Vec<_>>();
+                return match arguments.is_empty() {
+                    true => name.to_string(),
+                    false => format!("{name}<{}>", arguments.join(", ")),
+                };
+            }
+        };
+
+        // Arguments are substituted inside the unfolded body, one level deeper.
+        let arguments = arguments
+            .iter()
+            .map(|argument| self.render(argument, module, params, depth - 1, indent))
+            .collect::<Vec<_>>();
+        let target_params = generic_substitutions(&target.info, &arguments, indent);
+        self.stack
+            .push((target.info.module_path.clone(), target.info.name.clone()));
+        let body = self.render(
+            &target.info.semantic.body,
+            &target.info.module_path,
+            &target_params,
+            depth - 1,
+            indent,
+        );
+        self.stack.pop();
+        match target.annotations.is_empty() {
+            true => body,
+            false => format!("{body} {}", target.annotations),
+        }
+    }
+
+    fn fields(
+        &mut self,
+        prefix: &str,
+        fields: &[OwnedField],
+        module: &str,
+        params: &Params,
+        depth: usize,
+        indent: usize,
+    ) -> String {
+        if fields.is_empty() {
+            return format!("{prefix}{{}}");
+        }
+        let pad = " ".repeat(indent + 2);
+        let fields = fields
+            .iter()
+            .map(|field| {
+                let ty = self.render(&field.ty, module, params, depth, indent + 2);
+                format!("{pad}{}:{}{ty},", field.name, separator(&ty))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("{prefix}{{\n{fields}\n{}}}", " ".repeat(indent))
+    }
+
+    fn members(
+        &mut self,
+        operator: &str,
+        items: &[OwnedType],
+        module: &str,
+        params: &Params,
+        depth: usize,
+        indent: usize,
+    ) -> String {
+        let inner = indent + 2;
+        let items = items
+            .iter()
+            .map(|item| self.render(item, module, params, depth, inner))
+            .collect::<Vec<_>>();
+        if items.iter().any(|item| item.contains('\n')) {
+            let pad = " ".repeat(inner);
+            return items
+                .iter()
+                .map(|item| format!("\n{pad}{operator} {item}"))
+                .collect();
+        }
+        format!("{operator} {}", items.join(&format!(" {operator} ")))
+    }
+}
+
+/// Generic parameter values with the indent they were rendered at.
+type Params = HashMap<String, (String, usize)>;
+
+/// Maps generic parameters to supplied arguments; missing ones keep their name.
+fn generic_substitutions(info: &DeclarationInfo, arguments: &[String], indent: usize) -> Params {
+    info.semantic
+        .generic_params
+        .iter()
+        .enumerate()
+        .map(|(index, param)| {
+            let value = arguments.get(index).unwrap_or(&param.name).clone();
+            (param.name.clone(), (value, indent))
+        })
+        .collect()
+}
+
+/// Shifts a substituted multi-line value to the indent where it is inserted.
+fn reindent((value, rendered_at): &(String, usize), indent: usize) -> String {
+    match indent.checked_sub(*rendered_at) {
+        Some(shift) if shift > 0 => value.replace('\n', &format!("\n{}", " ".repeat(shift))),
+        _ => value.clone(),
+    }
+}
+
+/// Multi-line member lists start on their own line.
+fn separator(text: &str) -> &'static str {
+    if text.starts_with('\n') {
+        ""
+    } else {
+        " "
+    }
+}
+
+/// The declaration's own annotations as source-like text.
+pub fn format_declaration_annotations(declaration: &Declaration, source: &str) -> String {
+    let Declaration::Type { ty, .. } = declaration else {
+        return String::new();
+    };
+    ty.1.iter()
+        .map(|annotation| format_annotation(annotation, &HashMap::new(), source))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// Finds the generic arguments attached to the exact type reference under the
 /// cursor and converts them to source-like Xenomorph text.
@@ -20,10 +267,12 @@ pub fn type_arguments_at_token(
 
 /// Formats one declaration layer for hover display. Supplied generic arguments
 /// replace the declaration's generic parameters throughout the rendered body.
+/// `body` replaces the rendered body, e.g. with an unfolded one.
 pub fn format_type_declaration(
     declaration: &Declaration,
     supplied_arguments: &[String],
     source: &str,
+    body: Option<&str>,
 ) -> Option<String> {
     let Declaration::Type {
         name, generics, ty, ..
@@ -40,7 +289,10 @@ pub fn format_type_declaration(
         .collect::<HashMap<_, _>>();
 
     let generic_display = format_declaration_generics(generics, supplied_arguments, source);
-    let body = format_type(&ty.0, &substitutions, source);
+    let body = body.map_or_else(
+        || format_type(&ty.0, &substitutions, source),
+        str::to_string,
+    );
     let annotations = if ty.1.is_empty() {
         String::new()
     } else {
@@ -54,8 +306,9 @@ pub fn format_type_declaration(
     };
 
     Some(format!(
-        "type {}{generic_display} = {body}{annotations};",
-        name.text(source)
+        "type {}{generic_display} ={}{body}{annotations};",
+        name.text(source),
+        separator(&body)
     ))
 }
 
@@ -344,7 +597,7 @@ mod tests {
         let ast = parse(source);
 
         assert_eq!(
-            format_type_declaration(&ast[0], &["string".to_string()], source).as_deref(),
+            format_type_declaration(&ast[0], &["string".to_string()], source, None).as_deref(),
             Some(
                 "type Ty<string> = {\n  field1: string,\n  field2: Ty2[],\n  nested: Dict<string, string>,\n} @ann1 @ann2(P1, P2, \"asd\");"
             )
@@ -357,7 +610,7 @@ mod tests {
         let ast = parse(source);
 
         assert_eq!(
-            format_type_declaration(&ast[0], &[], source).as_deref(),
+            format_type_declaration(&ast[0], &[], source, None).as_deref(),
             Some("type Ty<T: HasLength> = T @minlen(1);")
         );
     }

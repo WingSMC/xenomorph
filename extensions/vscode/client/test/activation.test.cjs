@@ -36,6 +36,7 @@ test('activation and LSP restart register the reload command without collisions'
         },
         languages: {
             registerCodeLensProvider: () => ({ dispose() {} }),
+            registerHoverProvider: () => ({ dispose() {} }),
         },
         window: {
             createOutputChannel: () => channel,

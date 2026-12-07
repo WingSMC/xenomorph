@@ -1,4 +1,13 @@
-import { OutputChannel, window, workspace } from 'vscode';
+import {
+    CancellationToken,
+    Hover,
+    OutputChannel,
+    Position,
+    TextDocument,
+    window,
+    workspace,
+} from 'vscode';
+import type { Hover as LspHover } from 'vscode-languageclient/node';
 import {
     Executable,
     LanguageClient,
@@ -7,6 +16,12 @@ import {
 import { errorMessage } from './xeno';
 
 const RELOAD_PLUGINS = 'xenomorph.reloadPlugins';
+
+/** A hover at an unfold level, see `XenomorphHoverProvider`. */
+export interface UnfoldedHover {
+    hover: Hover;
+    canIncreaseVerbosity: boolean;
+}
 
 /** Owns the `xenomorph_lsp` process and its lifecycle. */
 export class LanguageServer {
@@ -32,6 +47,9 @@ export class LanguageServer {
                     command === RELOAD_PLUGINS
                         ? this.reloadPlugins(args)
                         : next(command, args),
+                // Hovers come from `XenomorphHoverProvider`, which supports
+                // unfolding through `xenomorph/hover`.
+                provideHover: () => undefined,
             },
         };
         this.client = new LanguageClient(
@@ -69,6 +87,33 @@ export class LanguageServer {
         } catch {
             await this.client.dispose().catch(() => undefined);
         }
+    }
+
+    /** Requests the hover at `position` with types unfolded `verbosity` levels. */
+    public async hover(
+        document: TextDocument,
+        position: Position,
+        verbosity: number,
+        token: CancellationToken,
+    ): Promise<UnfoldedHover | undefined> {
+        if (!this.client.isRunning()) {
+            return undefined;
+        }
+        const result = await this.client.sendRequest<
+            (LspHover & { canIncreaseVerbosity: boolean }) | null
+        >(
+            'xenomorph/hover',
+            {
+                textDocument: { uri: document.uri.toString() },
+                position: { line: position.line, character: position.character },
+                verbosity,
+            },
+            token,
+        );
+        const hover = this.client.protocol2CodeConverter.asHover(result);
+        return result && hover
+            ? { hover, canIncreaseVerbosity: result.canIncreaseVerbosity }
+            : undefined;
     }
 
     private async doRestart(reason: string): Promise<void> {

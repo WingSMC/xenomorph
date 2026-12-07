@@ -3,6 +3,7 @@ mod format;
 mod graph;
 mod init;
 mod inspector;
+mod type_graph;
 
 use std::path::PathBuf;
 
@@ -12,6 +13,7 @@ use format::run_format;
 use graph::run_graph;
 use init::{run_graft, run_init};
 use inspector::run_inspector;
+use type_graph::run_type_graph;
 use xenomorph_common::config::{write_rc_schema, Config, LogLevel, RC_SCHEMA_RELATIVE_PATH};
 use xenomorph_common::module::{types::ModuleDiagnostic, XenoRegistry};
 use xenomorph_common::plugins::{load_plugins, PluginMode};
@@ -64,6 +66,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Print the configured workspace's type dependency graph.
+    TypeGraph {
+        /// Emit the versioned JSON representation instead of simple text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Format one Xenomorph file or all files in the configured workspace.
     Format {
         /// A .xen file to format; omit it to format the entire workspace.
@@ -96,6 +104,7 @@ fn main() {
         }
         Commands::Inspect => run_inspector(),
         Commands::Graph { json } => run_graph(json),
+        Commands::TypeGraph { json } => run_type_graph(json),
         Commands::Format { file } => match run_format(file.as_deref()) {
             Ok(summary) => println!(
                 "✓ Formatted {} file(s); {} changed",
@@ -294,6 +303,14 @@ mod tests {
             Cli::try_parse_from(["xeno", "graph", "--json"]).expect("graph arguments should parse");
 
         assert!(matches!(cli.command, Commands::Graph { json: true }));
+    }
+
+    #[test]
+    fn clap_parses_type_graph_json_option() {
+        let cli = Cli::try_parse_from(["xeno", "type-graph", "--json"])
+            .expect("type-graph arguments should parse");
+
+        assert!(matches!(cli.command, Commands::TypeGraph { json: true }));
     }
 
     #[test]

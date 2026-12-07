@@ -21,8 +21,12 @@ export interface ResolvedTarget {
 }
 
 export async function resolveTarget(
-    target?: SourceTarget,
+    target?: SourceTarget | Uri,
 ): Promise<ResolvedTarget | undefined> {
+    // Editor title buttons pass the resource Uri instead of a SourceTarget.
+    if (target instanceof Uri) {
+        target = { uri: target.toString() };
+    }
     const uri = target
         ? Uri.parse(target.uri)
         : window.activeTextEditor?.document.uri;

@@ -3,6 +3,9 @@ import {
     ExtensionContext,
     languages,
     OutputChannel,
+    Position,
+    QuickPickItem,
+    Range,
     Selection,
     TextEditorRevealType,
     Uri,
@@ -10,8 +13,14 @@ import {
     window,
     workspace,
 } from 'vscode';
-import type { AstViewData, ModuleGraph, WebviewMessage } from '../shared/protocol';
+import type {
+    AstViewData,
+    ModuleGraph,
+    TypeGraphViewData,
+    WebviewMessage,
+} from '../shared/protocol';
 import { XenomorphCodeLensProvider } from './codeLens';
+import { XenomorphHoverProvider } from './hover';
 import { LanguageServer } from './languageServer';
 import { logAst, logDebug, logModuleGraph, logParse } from './log';
 import {
@@ -22,7 +31,7 @@ import {
     toRange,
 } from './targets';
 import { ViewPanel } from './viewPanel';
-import { errorMessage, inspect, isInspectRange, moduleGraph } from './xeno';
+import { errorMessage, inspect, isInspectRange, moduleGraph, typeGraph } from './xeno';
 
 type InspectMode = 'parse' | 'debug' | 'ast';
 
@@ -33,6 +42,7 @@ export function activate(context: ExtensionContext): void {
     const codeLens = new XenomorphCodeLensProvider(output);
     const astPanel = new ViewPanel<AstViewData>(context.extensionUri, 'ast', revealRange);
     const graphPanel = new ViewPanel<ModuleGraph>(context.extensionUri, 'graph', openModule);
+    const typesPanel = new ViewPanel<TypeGraphViewData>(context.extensionUri, 'types', openModule);
     server = new LanguageServer(output);
 
     const inspectCommand = (mode: InspectMode) => (target?: SourceTarget) =>
@@ -50,15 +60,23 @@ export function activate(context: ExtensionContext): void {
         codeLens,
         astPanel,
         graphPanel,
+        typesPanel,
         languages.registerCodeLensProvider(
             { language: 'xenomorph', scheme: 'file' },
             codeLens,
+        ),
+        languages.registerHoverProvider(
+            { language: 'xenomorph', scheme: 'file' },
+            new XenomorphHoverProvider(server),
         ),
         commands.registerCommand('xenomorph.parse', inspectCommand('parse')),
         commands.registerCommand('xenomorph.debug', inspectCommand('debug')),
         commands.registerCommand('xenomorph.showAst', inspectCommand('ast')),
         commands.registerCommand('xenomorph.showModuleGraph', graphCommand(false)),
         commands.registerCommand('xenomorph.showModuleGraphJson', graphCommand(true)),
+        commands.registerCommand('xenomorph.showTypeGraph', () =>
+            reportErrors(output, 'Type Graph', () => showTypeGraph(typesPanel)),
+        ),
         commands.registerCommand('xenomorph.restartLsp', () =>
             lsp.restart('manual command'),
         ),
@@ -135,6 +153,32 @@ async function showModuleGraph(
     await window.showTextDocument(document, ViewColumn.Beside);
 }
 
+async function showTypeGraph(
+    typesPanel: ViewPanel<TypeGraphViewData>,
+): Promise<void> {
+    const folder = await resolveWorkspaceFolder();
+    if (!folder) {
+        return;
+    }
+    const graph = await typeGraph(folder);
+    const items: QuickPickItem[] = [...graph.types]
+        .sort((a, b) => Number(!a.module) - Number(!b.module) || a.name.localeCompare(b.name))
+        .map((type) => ({
+            label: type.name,
+            description: type.module ?? 'built-in / plugin',
+        }));
+    const picked = await window.showQuickPick(items, {
+        canPickMany: true,
+        matchOnDescription: true,
+        placeHolder: 'Select the types to inspect',
+    });
+    if (!picked?.length) {
+        return;
+    }
+    const roots = picked.map((item) => item.label);
+    typesPanel.show(`Xenomorph Type Graph · ${roots.join(', ')}`, { graph, roots });
+}
+
 async function revealRange(message: WebviewMessage): Promise<void> {
     if (message.type !== 'reveal' || !isInspectRange(message.range)) {
         return;
@@ -154,10 +198,19 @@ async function openModule(message: WebviewMessage): Promise<void> {
         return;
     }
     const document = await workspace.openTextDocument(Uri.file(message.path));
-    await window.showTextDocument(document, {
+    const editor = await window.showTextDocument(document, {
         viewColumn: ViewColumn.One,
         preserveFocus: true,
     });
+    if (message.position) {
+        const { line, character } = message.position;
+        const position = document.validatePosition(new Position(line, character));
+        editor.selection = new Selection(position, position);
+        editor.revealRange(
+            new Range(position, position),
+            TextEditorRevealType.InCenterIfOutsideViewport,
+        );
+    }
 }
 
 async function reportErrors(

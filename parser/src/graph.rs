@@ -5,7 +5,7 @@ use std::path::Path;
 use xenomorph_common::module::{types::ModuleDiagnostic, XenoRegistry};
 use xenomorph_common::XenoDiagSeverity;
 
-fn path_for_output(path: &Path) -> String {
+pub(crate) fn path_for_output(path: &Path) -> String {
     let path = path.to_string_lossy();
     if let Some(path) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{path}");
@@ -41,7 +41,7 @@ pub fn run_graph(json: bool) {
     }
 }
 
-fn format_graph_diagnostic(diagnostic: &ModuleDiagnostic) -> String {
+pub(crate) fn format_graph_diagnostic(diagnostic: &ModuleDiagnostic) -> String {
     let severity = match diagnostic.severity {
         XenoDiagSeverity::Err => "error",
         XenoDiagSeverity::Warn => "warning",

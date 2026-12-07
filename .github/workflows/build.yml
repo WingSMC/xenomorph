@@ -100,7 +100,7 @@ jobs:
               working-directory: extensions/vscode
               env:
                   RELEASE_TAG: ${{ github.ref_name }}
-              run: pnpm dlx @vscode/vsce@3.7.1 package --no-dependencies --out "xenomorph-${RELEASE_TAG}.vsix"
+              run: pnpm dlx @vscode/vsce@3.7.1 package --no-dependencies --allow-proposed-apis editorHoverVerbosityLevel --out "xenomorph-${RELEASE_TAG}.vsix"
             - uses: actions/upload-artifact@v6
               with:
                   name: xenomorph-vscode-${{ github.ref_name }}

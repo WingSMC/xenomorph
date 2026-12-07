@@ -361,6 +361,27 @@ impl LiveBackend {
             runtime: Arc::clone(&self.runtime),
         }
     }
+
+    async fn verbose_hover(&self, params: VerboseHoverParams) -> Result<Option<VerboseHover>> {
+        self.backend().verbose_hover(params).await
+    }
+}
+
+/// Params of the `xenomorph/hover` request: a hover at an unfold level.
+#[derive(serde::Deserialize)]
+struct VerboseHoverParams {
+    #[serde(flatten)]
+    position: TextDocumentPositionParams,
+    #[serde(default)]
+    verbosity: usize,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VerboseHover {
+    #[serde(flatten)]
+    hover: Hover,
+    can_increase_verbosity: bool,
 }
 
 #[tower_lsp::async_trait]
@@ -1418,25 +1439,61 @@ impl Backend {
         &self,
         info: &DeclarationInfo,
         type_arguments: &[String],
-    ) -> Option<String> {
-        self.registry
+        verbosity: usize,
+    ) -> Option<(String, bool)> {
+        let resolve = |module: &str, name: &str| self.unfoldable(module, name);
+        let mut unfolder = hover::Unfolder::new(&resolve);
+        let body = unfolder.body(info, type_arguments, verbosity);
+        let body = (verbosity > 0).then_some(body);
+        let preview = self
+            .registry
             .with_module(&info.module_path, |_, ast, module| {
                 let source = module.borrow_source();
                 ast.iter().find_map(|declaration| match declaration {
                     Declaration::Type { name, .. } if name.text(source) == info.name => {
-                        hover::format_type_declaration(declaration, type_arguments, source)
+                        hover::format_type_declaration(
+                            declaration,
+                            type_arguments,
+                            source,
+                            body.as_deref(),
+                        )
+                    }
+                    _ => None,
+                })
+            })
+            .flatten()?;
+        Some((preview, unfolder.folded))
+    }
+
+    fn unfoldable(&self, module: &str, name: &str) -> Option<hover::Unfoldable> {
+        let info = self.registry.find_declaration(module, name)?;
+        let annotations = self
+            .registry
+            .with_module(&info.module_path, |_, ast, module| {
+                let source = module.borrow_source();
+                ast.iter().find_map(|declaration| match declaration {
+                    Declaration::Type { name, .. } if name.text(source) == info.name => {
+                        Some(hover::format_declaration_annotations(declaration, source))
                     }
                     _ => None,
                 })
             })
             .flatten()
+            .unwrap_or_default();
+        Some(hover::Unfoldable { info, annotations })
     }
 
-    fn user_type_hover(&self, target: &HoverTarget, current_module: &str) -> Option<Hover> {
+    fn user_type_hover(
+        &self,
+        target: &HoverTarget,
+        current_module: &str,
+        verbosity: usize,
+    ) -> Option<(Hover, bool)> {
         let info = self
             .registry
             .find_declaration(current_module, &target.name)?;
-        let preview = self.type_declaration_preview(&info, &target.type_arguments)?;
+        let (preview, folded) =
+            self.type_declaration_preview(&info, &target.type_arguments, verbosity)?;
         let mut contents = format!("**{}**", target.name);
         if info.module_path != current_module {
             contents.push_str(&format!(" *(from {})*", info.module_path));
@@ -1449,13 +1506,16 @@ impl Backend {
         contents.push_str(&preview);
         contents.push_str("\n```");
 
-        Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: contents,
-            }),
-            range: Some(target.range),
-        })
+        Some((
+            Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: contents,
+                }),
+                range: Some(target.range),
+            },
+            folded,
+        ))
     }
 
     fn builtin_hover(&self, target: &HoverTarget) -> Option<Hover> {
@@ -1483,6 +1543,34 @@ impl Backend {
             }),
             range: Some(target.range),
         })
+    }
+
+    /// Hover at a position; also reports whether a deeper unfold is possible.
+    fn hover_at(
+        &self,
+        params: &TextDocumentPositionParams,
+        verbosity: usize,
+    ) -> Option<(Hover, bool)> {
+        let module_path = self.uri_to_module_path(&params.text_document.uri);
+        let current_module = module_path.as_deref().unwrap_or("");
+        let target = self
+            .registry
+            .with_module(current_module, |tokens, ast, module| {
+                self.hover_target_at_location(tokens, ast, module.borrow_source(), params.position)
+            })
+            .flatten()?;
+
+        self.user_type_hover(&target, current_module, verbosity)
+            .or_else(|| Some((self.builtin_hover(&target)?, false)))
+    }
+
+    async fn verbose_hover(&self, params: VerboseHoverParams) -> Result<Option<VerboseHover>> {
+        Ok(self.hover_at(&params.position, params.verbosity).map(
+            |(hover, can_increase_verbosity)| VerboseHover {
+                hover,
+                can_increase_verbosity,
+            },
+        ))
     }
 
     // ── Goto Definition helpers ─────────────────────────────────────
@@ -1721,24 +1809,9 @@ impl LanguageServer for Backend {
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
-        let uri = params.text_document_position_params.text_document.uri;
-        let position = params.text_document_position_params.position;
-        let module_path = self.uri_to_module_path(&uri);
-
-        let current_module = module_path.as_deref().unwrap_or("");
-        let target = self
-            .registry
-            .with_module(current_module, |tokens, ast, module| {
-                self.hover_target_at_location(tokens, ast, module.borrow_source(), position)
-            })
-            .flatten();
-        let Some(target) = target else {
-            return Ok(None);
-        };
-
         Ok(self
-            .user_type_hover(&target, current_module)
-            .or_else(|| self.builtin_hover(&target)))
+            .hover_at(&params.text_document_position_params, 0)
+            .map(|(hover, _)| hover))
     }
 
     async fn semantic_tokens_full(
@@ -2170,10 +2243,12 @@ async fn main() {
     });
     let service_runtime = Arc::clone(&runtime);
 
-    let (service, socket) = LspService::new(move |client| LiveBackend {
+    let (service, socket) = LspService::build(move |client| LiveBackend {
         client,
         runtime: Arc::clone(&service_runtime),
-    });
+    })
+    .custom_method("xenomorph/hover", LiveBackend::verbose_hover)
+    .finish();
 
     Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
         .serve(service)
@@ -2287,6 +2362,82 @@ mod tests {
                 .await
                 .unwrap()
         }
+
+        async fn verbose_hover(
+            &self,
+            module: &str,
+            position: Position,
+            verbosity: usize,
+        ) -> (String, bool) {
+            let registry = Arc::clone(&self.registry);
+            let (service, _socket) = LspService::new(|client| Backend {
+                client,
+                registry: Arc::clone(&registry),
+                runtime: Arc::new(RuntimeState {
+                    registry: RwLock::new(registry),
+                    documents: Mutex::new(HashMap::new()),
+                    updates: tokio::sync::Mutex::new(()),
+                    coordinator: Mutex::new(()),
+                    config_watcher: Mutex::new(None),
+                    stopped: std::sync::atomic::AtomicBool::new(false),
+                }),
+            });
+            let hover = service
+                .inner()
+                .verbose_hover(VerboseHoverParams {
+                    position: TextDocumentPositionParams {
+                        text_document: TextDocumentIdentifier {
+                            uri: self.location(module, 0, 0, 0).uri,
+                        },
+                        position,
+                    },
+                    verbosity,
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let HoverContents::Markup(content) = hover.hover.contents else {
+                panic!("expected markup hover");
+            };
+            (content.value, hover.can_increase_verbosity)
+        }
+    }
+
+    #[tokio::test]
+    async fn verbose_hover_unfolds_one_level_per_step() {
+        let workspace = ReferenceWorkspace::new(&[(
+            "main",
+            "type Fields<P> = { procedure: P, purpose: ?string };\n\
+             type Reqs<R> = { requirements: R };\n\
+             type List<T> = T[];\n\
+             type Example = & Fields<string> & Reqs<List<Item>>;\n\
+             type Item = { id: string };\n",
+        )]);
+        let position = Position::new(3, 6);
+
+        let (folded, can_increase) = workspace.verbose_hover("main", position, 0).await;
+        assert!(folded.contains("type Example = & Fields<string> & Reqs<List<Item>>;"));
+        assert!(can_increase);
+
+        let (level1, can_increase) = workspace.verbose_hover("main", position, 1).await;
+        assert!(
+            level1.contains(
+                "type Example =\n  & {\n    procedure: string,\n    purpose: ?string,\n  }\n  & {\n    requirements: List<Item>,\n  };"
+            ),
+            "{level1}"
+        );
+        assert!(can_increase);
+
+        let (level2, can_increase) = workspace.verbose_hover("main", position, 2).await;
+        assert!(level2.contains("    requirements: Item[],\n"), "{level2}");
+        assert!(can_increase);
+
+        let (level3, can_increase) = workspace.verbose_hover("main", position, 3).await;
+        assert!(
+            level3.contains("    requirements: {\n      id: string,\n    }[],\n"),
+            "{level3}"
+        );
+        assert!(!can_increase);
     }
 
     impl Drop for ReferenceWorkspace {
