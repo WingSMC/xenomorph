@@ -1,11 +1,12 @@
 {
     "name": "xenomorph",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "scripts": {
         "update-versions": "node scripts/update-versions.mjs",
         "check-versions": "node scripts/update-versions.mjs --check",
         "test:scripts": "node --test scripts/test/*.test.mjs",
         "build": "nr build:xeno && nr xeno:schema && nr build:extensions",
+        "build:docker": "node scripts/build-docker.mjs",
         "build:extensions": "cd ./extensions/vscode && nr build && cd ../..",
         "build:xeno": "cargo build --release",
         "install:coverage": "cargo install cargo-llvm-cov && rustup component add llvm-tools",

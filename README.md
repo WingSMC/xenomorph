@@ -88,6 +88,39 @@ semantic analysis.
 `importer -> imported` format. Use `xeno graph --json` for the versioned JSON
 representation consumed by editor and other tooling integrations.
 
+## Docker
+
+The CLI image runs `xeno` directly. Mount your workspace at `/workspace` with
+its `xenomorph.toml` files, sources, and imported schemas. Generated files
+written in the mount appear on the host. These commands work in Bash and
+PowerShell.
+
+```sh
+docker run --rm ghcr.io/wingsmc/xenomorph:0.3.0 --version
+docker run --rm --mount "type=bind,source=${PWD},target=/workspace" ghcr.io/wingsmc/xenomorph:0.3.0 generate
+```
+
+Set `--workdir /workspace/<subdirectory>` before the image name to run from a
+subdirectory. For stdin commands such as `inspect`, use `docker run --rm -i`.
+To bundle a project into its own image, use the CLI image as the base and
+`COPY` the workspace into `/workspace`.
+On Linux, add `--user "$(id -u):$(id -g)"` to create generated files as your
+host user and let Git use a workspace owned by that user.
+
+Both images include the Java, JSON Schema, Pydantic, and TypeScript plugins
+in `/bin`. Omit `plugins.path` or set it to `/bin` to use them.
+From the repository root, build and load both images with npm.
+
+```sh
+npm run build:docker
+npm run build:docker -- --set "*.args.NAME=value"
+```
+
+The script tags `xeno` and `xenomorph-lsp` with the workspace version and
+exports the Linux binaries to `target/docker-linux`. It forwards
+`HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` from the environment as build
+arguments. Use proxy URLs reachable from the builder VM.
+
 ## LSP
 
 The VS Code extension can launch `xenomorph_lsp` when the executable is
@@ -105,6 +138,15 @@ It provides:
 Configuration changes reload the workspace and plugins in process.
 The VS Code **Reload Plugins** command reloads rebuilt libraries without restarting the LSP.
 The host releases generator-only libraries after it copies their semantic metadata.
+
+To run the language server in Docker, set `xenomorph.lsp.host` to `docker` in
+VS Code User Settings and reload the window. The extension uses the
+`ghcr.io/wingsmc/xenomorph-lsp` image tagged for its own version. Set
+`xenomorph.lsp.dockerImage` to use another image, such as a local
+`xenomorph-lsp:0.3.0`. The VS Code extension host uses Docker's active context.
+The extension mounts the first workspace folder at `/workspace` read-only and
+translates file URIs for files in that folder. Open a folder that includes any
+extended configs and imported schemas needed by the project.
 
 ## Development
 
@@ -143,6 +185,10 @@ to the workflow run:
   `xeno`, `xenomorph_lsp`, and the Java, JSON Schema, Pydantic, and TypeScript plugin
   libraries (`.dll` or `.so`). Archives preserve executable permissions.
 - The platform-independent `xenomorph-<version>.vsix` VS Code extension.
+
+The Linux archive comes from the same Docker build as the two Linux x64
+images. The workflow publishes versioned CLI and LSP images to GHCR as
+`ghcr.io/wingsmc/xenomorph` and `ghcr.io/wingsmc/xenomorph-lsp`.
 
 macOS jobs run only after a manual trigger. To build macOS ARM64 programs and
 plugins, dispatch **Build macOS release artifacts (manual)** with an existing

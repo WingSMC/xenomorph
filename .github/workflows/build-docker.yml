@@ -1,0 +1,121 @@
+name: Build Linux artifacts and Docker images
+
+on:
+    workflow_call:
+
+jobs:
+    linux:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - uses: actions/checkout@v6
+            - uses: docker/setup-buildx-action@v3
+            - name: Set image tags
+              id: version
+              env:
+                  VERSION: ${{ github.ref_name }}
+              run: |
+                  image_version=${VERSION/+/_}
+                  if [[ ! "$image_version" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+                    echo "::error::Release version cannot be represented as a Docker tag: $VERSION"
+                    exit 1
+                  fi
+                  image="ghcr.io/${GITHUB_REPOSITORY,,}"
+                  echo "cli=$image:$image_version" >> "$GITHUB_OUTPUT"
+                  echo "lsp=$image-lsp:$image_version" >> "$GITHUB_OUTPUT"
+            - uses: docker/bake-action@v6
+              env:
+                  VERSION: ${{ github.ref_name }}
+                  CLI_IMAGE: ${{ steps.version.outputs.cli }}
+                  LSP_IMAGE: ${{ steps.version.outputs.lsp }}
+              with:
+                  source: .
+                  files: docker/docker-bake.hcl
+                  set: |
+                      *.platform=linux/amd64
+                      *.cache-from=type=gha,scope=xenomorph-linux
+                      cli.cache-to=type=gha,scope=xenomorph-linux,mode=max
+            - name: Verify CLI version, plugin loading, and LSP stdio
+              env:
+                  CLI_IMAGE: ${{ steps.version.outputs.cli }}
+                  LSP_IMAGE: ${{ steps.version.outputs.lsp }}
+                  VERSION: ${{ github.ref_name }}
+              run: |
+                  test "$(docker run --rm "$CLI_IMAGE" --version)" = "xeno $VERSION"
+                  smoke_dir=$(mktemp -d)
+                  cat > "$smoke_dir/xenomorph.toml" <<'EOF'
+                  [parser]
+                  entry = "index"
+
+                  [plugins]
+                  plugins = ["xenomorph_java", "xenomorph_json_schema", "xenomorph_pydantic", "xenomorph_typescript"]
+                  EOF
+                  docker run --rm --mount "type=bind,source=$smoke_dir,target=/workspace" "$CLI_IMAGE" schema
+                  test -s "$smoke_dir/.xenomorph/xenomorph.schema.json"
+                  printf 'pub type Message = { value: string };\n' > "$smoke_dir/index.xen"
+                  timeout 30s python3 - "$LSP_IMAGE" "$smoke_dir" <<'PY'
+                  import json
+                  import subprocess
+                  import sys
+
+                  image, workspace = sys.argv[1:]
+                  with subprocess.Popen(
+                      ["docker", "run", "--rm", "-i", "--mount",
+                       f"type=bind,source={workspace},target=/workspace,readonly", image],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                  ) as server:
+                      def send(message):
+                          body = json.dumps({"jsonrpc": "2.0", **message}).encode()
+                          server.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+                          server.stdin.flush()
+
+                      def response(request_id):
+                          while True:
+                              headers = {}
+                              while (line := server.stdout.readline()) != b"\r\n":
+                                  if not line:
+                                      raise RuntimeError("LSP exited before responding")
+                                  name, value = line.split(b":", 1)
+                                  headers[name.lower()] = value.strip()
+                              message = json.loads(server.stdout.read(int(headers[b"content-length"])))
+                              if message.get("id") == request_id:
+                                  return message["result"]
+
+                      send({"id": 1, "method": "initialize", "params": {"capabilities": {}}})
+                      assert response(1)["capabilities"]["definitionProvider"]
+                      send({"method": "initialized", "params": {}})
+                      send({"id": 2, "method": "shutdown"})
+                      assert response(2) is None
+                      send({"method": "exit"})
+                      server.stdin.close()
+                      assert server.wait(timeout=10) == 0
+                  PY
+            - name: Archive Linux build
+              env:
+                  VERSION: ${{ github.ref_name }}
+              run: |
+                  mkdir -p artifacts
+                  (
+                    cd target/docker-linux
+                    tar -czf "../../artifacts/xenomorph-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+                      xeno xenomorph_lsp libxenomorph_*.so
+                  )
+            - uses: actions/upload-artifact@v6
+              with:
+                  name: xenomorph-${{ github.ref_name }}-x86_64-unknown-linux-gnu
+                  path: artifacts/*.tar.gz
+                  if-no-files-found: error
+            - uses: docker/login-action@v3
+              with:
+                  registry: ghcr.io
+                  username: ${{ github.actor }}
+                  password: ${{ secrets.GITHUB_TOKEN }}
+            - name: Publish versioned images
+              env:
+                  CLI_IMAGE: ${{ steps.version.outputs.cli }}
+                  LSP_IMAGE: ${{ steps.version.outputs.lsp }}
+              run: |
+                  docker push "$CLI_IMAGE"
+                  docker push "$LSP_IMAGE"

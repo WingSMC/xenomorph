@@ -6,10 +6,9 @@ import PACKAGE from '../package.json' with { type: 'json' };
 const outputFileName = `xenomorph-${PACKAGE.version}.vsix`;
 
 console.log(`Packaging extension "${outputFileName}"...`);
-execSync(
-    `vsce package --allow-proposed-apis editorHoverVerbosityLevel --out ${outputFileName}`,
-    { stdio: 'inherit' },
-);
+execSync(`vsce package --out ${outputFileName}`, {
+    stdio: 'inherit',
+});
 
 console.log('✓ Extension packaged successfully!');
 

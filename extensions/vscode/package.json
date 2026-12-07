@@ -2,7 +2,7 @@
     "name": "xenomorph",
     "displayName": "Xenomorph",
     "description": "Xenomorph language support",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "publisher": "WingSMC",
     "engines": {
         "vscode": "^1.75.0"
@@ -127,6 +127,22 @@
         "configuration": {
             "title": "Xenomorph",
             "properties": {
+                "xenomorph.lsp.host": {
+                    "type": "string",
+                    "enum": [
+                        "local",
+                        "docker"
+                    ],
+                    "default": "local",
+                    "scope": "machine",
+                    "description": "Where to run the Xenomorph language server. Reload the extension after changing it."
+                },
+                "xenomorph.lsp.dockerImage": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine",
+                    "description": "Docker image for the Xenomorph language server. Leave empty to use the GHCR image matching this extension's version. Reload the extension after changing it."
+                },
                 "xenomorph.lsp.executable": {
                     "type": "string",
                     "default": "xenomorph_lsp",

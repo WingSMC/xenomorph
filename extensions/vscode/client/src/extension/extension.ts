@@ -43,7 +43,7 @@ export function activate(context: ExtensionContext): void {
     const astPanel = new ViewPanel<AstViewData>(context.extensionUri, 'ast', revealRange);
     const graphPanel = new ViewPanel<ModuleGraph>(context.extensionUri, 'graph', openModule);
     const typesPanel = new ViewPanel<TypeGraphViewData>(context.extensionUri, 'types', openModule);
-    server = new LanguageServer(output);
+    server = new LanguageServer(output, context.extension.packageJSON.version);
 
     const inspectCommand = (mode: InspectMode) => (target?: SourceTarget) =>
         reportErrors(output, 'Inspector', () =>
@@ -66,7 +66,7 @@ export function activate(context: ExtensionContext): void {
             codeLens,
         ),
         languages.registerHoverProvider(
-            { language: 'xenomorph', scheme: 'file' },
+            lsp.documentSelector,
             new XenomorphHoverProvider(server),
         ),
         commands.registerCommand('xenomorph.parse', inspectCommand('parse')),

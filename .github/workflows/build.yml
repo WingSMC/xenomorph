@@ -37,11 +37,6 @@ jobs:
                       executable-suffix: .exe
                       library-prefix: ""
                       library-suffix: .dll
-                    - os: ubuntu-latest
-                      target: x86_64-unknown-linux-gnu
-                      executable-suffix: ""
-                      library-prefix: lib
-                      library-suffix: .so
         runs-on: ${{ matrix.os }}
         steps:
             - uses: actions/checkout@v6
@@ -77,6 +72,13 @@ jobs:
                   name: xenomorph-${{ github.ref_name }}-${{ matrix.target }}
                   path: artifacts/*.tar.gz
                   if-no-files-found: error
+
+    docker:
+        needs: validate
+        permissions:
+            contents: read
+            packages: write
+        uses: ./.github/workflows/build-docker.yml
 
     vscode:
         name: VS Code extension (.vsix)

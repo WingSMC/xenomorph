@@ -1,0 +1,14 @@
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!common/**/Cargo.toml
+!common/src/**
+!lsp/Cargo.toml
+!lsp/src/**
+!parser/Cargo.toml
+!parser/src/**
+!plugin_api/Cargo.toml
+!plugin_api/src/**
+!plugins/*/Cargo.toml
+!plugins/*/src/**
