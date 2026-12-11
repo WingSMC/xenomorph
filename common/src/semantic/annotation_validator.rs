@@ -405,6 +405,7 @@ impl<'context> AnnotationValidator<'context> {
                 _ => false,
             },
             OwnedTraitKind::Struct => matches!(arg, Expr::Type(Type::Struct(_))),
+            OwnedTraitKind::Enum => matches!(arg, Expr::Type(Type::Enum(_))),
             OwnedTraitKind::Sum(member) => match arg {
                 Expr::Type(Type::Sum(items)) => self
                     .scope

@@ -957,7 +957,7 @@ impl Backend {
                 items.extend(literals());
                 deduplicate_completions(items)
             }
-            OwnedTraitKind::Struct => all_types(),
+            OwnedTraitKind::Struct | OwnedTraitKind::Enum => all_types(),
             OwnedTraitKind::Sum(member) => self
                 .registry
                 .metadata

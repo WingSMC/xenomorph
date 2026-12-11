@@ -1688,7 +1688,7 @@ impl TypeHierarchy {
         };
         if matches!(
             required.kind,
-            OwnedTraitKind::Struct | OwnedTraitKind::Sum(_)
+            OwnedTraitKind::Struct | OwnedTraitKind::Enum | OwnedTraitKind::Sum(_)
         ) {
             if let Ok(evaluated) = self.evaluate_type(candidate) {
                 if evaluated != *candidate {
@@ -2012,7 +2012,7 @@ impl TypeHierarchy {
                     self.type_implements_trait_inner(item, context, required, &mut visited.clone())
                 });
             }
-            OwnedType::Enum(_) => return false,
+            OwnedType::Enum(_) => return matches!(required.kind, OwnedTraitKind::Enum),
             OwnedType::Named { .. }
             | OwnedType::Qualified { .. }
             | OwnedType::Array(_)
@@ -2088,7 +2088,7 @@ impl TypeHierarchy {
                 || is_literal_set(body)
                 || matches!(
                     required.kind,
-                    OwnedTraitKind::Struct | OwnedTraitKind::Sum(_)
+                    OwnedTraitKind::Struct | OwnedTraitKind::Enum | OwnedTraitKind::Sum(_)
                 );
             inspect_body && {
                 let body = substitute_owned_type(body, &substitutions);
@@ -3106,7 +3106,7 @@ fn substitute_owned_type(ty: &OwnedType, substitutions: &HashMap<&str, &OwnedTyp
 mod tests {
     use super::*;
     use crate::semantic::{
-        ANY, BUILTIN_TRAITS, BUILTIN_TYPES, INTEGER_LITERAL, KEY_TRAIT, LITERAL_SUM, NUMERIC,
+        ANY, BUILTIN_TRAITS, BUILTIN_TYPES, ENUM, INTEGER_LITERAL, KEY_TRAIT, LITERAL_SUM, NUMERIC,
         STRING_LITERAL_SUM, STRUCT,
     };
 
@@ -3261,6 +3261,9 @@ mod tests {
         );
 
         assert!(hierarchy.type_implements_trait(&OwnedType::named("User"), &STRUCT));
+        assert!(!hierarchy.type_implements_trait(&OwnedType::named("User"), &ENUM));
+        assert!(hierarchy.type_implements_trait(&OwnedType::Enum(Vec::new()), &ENUM));
+        assert!(!hierarchy.type_implements_trait(&OwnedType::Enum(Vec::new()), &STRUCT));
         assert!(hierarchy.type_implements_trait(&string_literal("id"), &STRING_LITERAL_SUM));
         assert!(hierarchy.type_implements_trait(&string_literal("id"), &LITERAL_SUM));
         assert!(hierarchy.type_implements_trait(&OwnedType::named("TextKeys"), &STRING_LITERAL_SUM));

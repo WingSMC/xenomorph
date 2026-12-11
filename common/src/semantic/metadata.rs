@@ -65,6 +65,7 @@ impl OwnedConstraint {
 pub enum OwnedTraitKind {
     Semantic,
     Struct,
+    Enum,
     Sum(String),
     Expression,
     Literal,
@@ -425,6 +426,7 @@ impl MetadataGraph {
         let kind = match descriptor.kind {
             XenoTraitKind::Semantic => OwnedTraitKind::Semantic,
             XenoTraitKind::Struct => OwnedTraitKind::Struct,
+            XenoTraitKind::Enum => OwnedTraitKind::Enum,
             XenoTraitKind::Sum(member) => OwnedTraitKind::Sum(member.name.to_string()),
             XenoTraitKind::Expression => OwnedTraitKind::Expression,
             XenoTraitKind::Literal => OwnedTraitKind::Literal,

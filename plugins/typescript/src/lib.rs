@@ -1,20 +1,60 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{
+    BTreeMap,
+    HashMap,
+    HashSet,
+};
 use std::fs;
 use std::path::PathBuf;
 
-use xenomorph_common::config::{Config, ConfigValue};
+use xenomorph_common::config::{
+    Config,
+    ConfigValue,
+};
 use xenomorph_common::parser::{
-    Annotation, Declaration, Expr, FloatSize, IntLiteral, KeyValExpr, Literal, SimpleType, Type,
+    Annotation,
+    Declaration,
+    Expr,
+    FloatSize,
+    IntLiteral,
+    KeyValExpr,
+    Literal,
+    SimpleType,
+    Type,
     XenoType,
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
-    simple_to_owned_type, unsupported_target_type_diagnostic, use_type_override, AnalyzerListener,
-    OwnedLiteral, OwnedSet, OwnedType, ScopeInfo, TypeDefinition, TypeHierarchy, XenoAnnotation,
-    XenoParent, XenoType as SemanticType, KEY_TRAIT, USETYPE,
+    simple_to_owned_type,
+    unsupported_target_type_diagnostic,
+    use_type_override,
+    AnalyzerListener,
+    OwnedLiteral,
+    OwnedSet,
+    OwnedType,
+    ScopeInfo,
+    TypeDefinition,
+    TypeHierarchy,
+    XenoAnnotation,
+    XenoAnnotationKind,
+    XenoConstraint,
+    XenoParam,
+    XenoParent,
+    XenoType as SemanticType,
+    ENUM,
+    KEY_TRAIT,
+    STRING_VALUE_PARAM,
+    USETYPE,
 };
-use xenomorph_common::utils::{extract_documentation, prepare_output_folder, relative_module_path};
-use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
+use xenomorph_common::utils::{
+    extract_documentation,
+    prepare_output_folder,
+    relative_module_path,
+};
+use xenomorph_common::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
 
 // ── Plugin registration ─────────────────────────────────────────────
 
@@ -31,7 +71,7 @@ static PLUGIN: XenoPlugin = XenoPlugin {
     provide_custom_declarations: None,
     provide_config_schema: Some(provide_config_schema),
     register_generator: Some(create_generator),
-    register_analyzer: None,
+    register_analyzer: Some(create_analyzer),
 };
 
 static SYMBOL: SemanticType = SemanticType {
@@ -47,9 +87,104 @@ fn provide_types() -> &'static [&'static SemanticType] {
     TYPESCRIPT_TYPES
 }
 
+static ENUM_TARGET_PARAM: XenoParam = XenoParam {
+    name: "self",
+    constraint: XenoConstraint::Trait(&ENUM),
+    optional: false,
+};
+
+static ENUM_DISCRIMINANT: XenoAnnotation = XenoAnnotation {
+    name: "enum_discriminant",
+    documentation: Some(
+        "Names the discriminant field of a tagged-union enum, e.g. `@TS::enum_discriminant(\"type\")`. Defaults to `kind`.",
+    ),
+    kind: XenoAnnotationKind::Meta,
+    params: &[&ENUM_TARGET_PARAM, &STRING_VALUE_PARAM],
+    variadic: false,
+};
+
+static ENUM_VALUE: XenoAnnotation = XenoAnnotation {
+    name: "enum_value",
+    documentation: Some(
+        "Names the payload field of a tagged-union enum, e.g. `@TS::enum_value(\"data\")`. Defaults to `value`.",
+    ),
+    kind: XenoAnnotationKind::Meta,
+    params: &[&ENUM_TARGET_PARAM, &STRING_VALUE_PARAM],
+    variadic: false,
+};
+
+const DEFAULT_ENUM_DISCRIMINANT: &str = "kind";
+const DEFAULT_ENUM_VALUE: &str = "value";
+
 fn provide_annotations() -> &'static [&'static XenoAnnotation] {
-    static ANNOTATIONS: &[&XenoAnnotation] = &[&USETYPE];
+    static ANNOTATIONS: &[&XenoAnnotation] = &[&USETYPE, &ENUM_DISCRIMINANT, &ENUM_VALUE];
     ANNOTATIONS
+}
+
+/// The string argument of `@TS::{local}(...)`, with the annotation's name token.
+fn enum_field_annotation<'a>(
+    annotations: &'a [Annotation],
+    local: &str,
+    source: &str,
+) -> Option<(&'a str, TokenData)> {
+    let name = format!("TS::{local}");
+    annotations
+        .iter()
+        .find(|annotation| annotation.ident.text(source) == name)
+        .and_then(|annotation| match annotation.params.first() {
+            Some(Expr::Type(Type::Simple(SimpleType::Literal(Literal::String(value, _))))) => {
+                Some((value.as_str(), annotation.ident))
+            }
+            _ => None,
+        })
+}
+
+/// The discriminant and payload field names of a tagged-union enum.
+fn enum_field_names<'a>(annotations: &'a [Annotation], source: &str) -> (&'a str, &'a str) {
+    let field = |local, default| {
+        enum_field_annotation(annotations, local, source).map_or(default, |(value, _)| value)
+    };
+    (
+        field("enum_discriminant", DEFAULT_ENUM_DISCRIMINANT),
+        field("enum_value", DEFAULT_ENUM_VALUE),
+    )
+}
+
+fn create_analyzer(_config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
+    Box::new(TsAnalyzer::default())
+}
+
+#[derive(Default)]
+struct TsAnalyzer {
+    source: String,
+}
+
+impl<'src> AnalyzerListener<'src> for TsAnalyzer {
+    fn set_source(&mut self, source: &str) {
+        self.source.clear();
+        self.source.push_str(source);
+    }
+
+    fn on_before_type(&mut self, ty: &XenoType, errors: &mut Vec<XenoDiagnostic>) {
+        let source = self.source.as_str();
+        let (discriminant, value) = enum_field_names(&ty.1, source);
+        if discriminant != value {
+            return;
+        }
+        let location = enum_field_annotation(&ty.1, "enum_value", source)
+            .or_else(|| enum_field_annotation(&ty.1, "enum_discriminant", source))
+            .map(|(_, token)| token);
+        if let Some(location) = location {
+            errors.push(XenoDiagnostic {
+                tags: vec![],
+                location,
+                message: format!(
+                    "TypeScript enum discriminant and value fields must differ; both are '{discriminant}'."
+                ),
+                severity: XenoDiagSeverity::Err,
+            });
+        }
+    }
 }
 
 fn provide_config_schema() -> &'static str {
@@ -440,7 +575,8 @@ fn generate_type_decl_in(
     }
 
     if let Type::Enum(variants) = &t.0 {
-        generate_enum(out, name, variants, source, export);
+        let (discriminant, value) = enum_field_names(&t.1, source);
+        generate_enum(out, name, variants, (discriminant, value), source, export);
         return;
     }
 
@@ -460,14 +596,14 @@ fn generate_type_decl_in(
                     )
                 });
             out.push_str(&format!(
-                "{export}const {name}_TYPE_VALUES = [{}] as const{constraint};\n",
+                "{export}const {name} = [{}] as const{constraint};\n",
                 elems.join(", ")
             ));
             if let Some(deprecated) = deprecated {
                 push_jsdoc(out, &format_annotation(deprecated, source), "");
             }
             out.push_str(&format!(
-                "{export}type {name} = (typeof {name}_TYPE_VALUES)[number];\n\n"
+                "{export}type {name} = (typeof {name})[number];\n\n"
             ));
             return;
         }
@@ -480,15 +616,13 @@ fn generate_type_decl_in(
                 .map(|value| simple_type_to_ts(value, source))
                 .collect::<Vec<_>>();
             out.push_str(&format!(
-                "{export}const {name}_TYPE_VALUES = [{}] as const;\n",
+                "{export}const {name} = [{}] as const;\n",
                 values.join(", ")
             ));
             if let Some(deprecated) = deprecated {
                 push_jsdoc(out, &format_annotation(deprecated, source), "");
             }
-            out.push_str(&format!(
-                "{export}type {name} = typeof {name}_TYPE_VALUES;\n\n"
-            ));
+            out.push_str(&format!("{export}type {name} = typeof {name};\n\n"));
             return;
         }
     }
@@ -572,9 +706,12 @@ fn generate_enum(
     out: &mut String,
     name: &str,
     variants: &[KeyValExpr],
+    (discriminant, payload): (&str, &str),
     source: &str,
     export: &str,
 ) {
+    let discriminant = typescript_property_name(discriminant);
+    let payload = typescript_property_name(payload);
     let all_numeric = variants.iter().all(|(_, value, _)| match value {
         SimpleType::Literal(Literal::Float(_)) => true,
         SimpleType::Literal(Literal::Int(integer)) => !integer_uses_bigint(integer, source),
@@ -603,7 +740,7 @@ fn generate_enum(
             }
             let suffix = if index + 1 == variants.len() { ";" } else { "" };
             out.push_str(&format!(
-                "  | {{ kind: \"{}\"; value: {payload_ts} }}{suffix}\n",
+                "  | {{ {discriminant}: \"{}\"; {payload}: {payload_ts} }}{suffix}\n",
                 key.text(source)
             ));
         }
@@ -914,7 +1051,7 @@ fn referenced_type_names<'a>(ast: &[Declaration], source: &'a str) -> HashSet<&'
 }
 
 /// Re-export specifiers for a declaration generated in another module, flagged
-/// `true` when type-only. Enums and `_TYPE_VALUES` constants are runtime values.
+/// `true` when type-only. Enums and literal-set/tuple constants are runtime values.
 fn reexport_specifiers(name: &str, definition: &TypeDefinition) -> Vec<(String, bool)> {
     let numeric = |ty: &OwnedType| match ty {
         OwnedType::Literal(OwnedLiteral::Float { .. }) => true,
@@ -923,12 +1060,7 @@ fn reexport_specifiers(name: &str, definition: &TypeDefinition) -> Vec<(String, 
         }
         _ => false,
     };
-    let constant = || {
-        vec![
-            (name.to_string(), true),
-            (format!("{name}_TYPE_VALUES"), false),
-        ]
-    };
+    let constant = || vec![(name.to_string(), false)];
     if definition.use_type("TS").is_some() {
         return vec![(name.to_string(), true)];
     }
@@ -1119,10 +1251,17 @@ mod tests {
     use super::*;
     const FIXTURE_SOURCE: &str = "displayName string /** Name shown to users. */ T HasLength U value match /^[A-Z]+$/ Dict symbol u64 Marker Alias K KeyTrait 9007199254740991 9007199254740992 1.234567890123456789 1.25 decimal ecu.test class type set \"a\" \"b\" ] >";
     use xenomorph_common::parser::{
-        FloatLiteral, FloatRepresentation, IntegerRepresentation, IntegerSize, SetType,
+        FloatLiteral,
+        FloatRepresentation,
+        IntegerRepresentation,
+        IntegerSize,
+        SetType,
     };
     use xenomorph_common::semantic::{
-        OwnedType, TypeDeclarationInfo, TypeHierarchy, BUILTIN_TYPES,
+        OwnedType,
+        TypeDeclarationInfo,
+        TypeHierarchy,
+        BUILTIN_TYPES,
     };
 
     fn fixture_generator() -> TsGenerator {
@@ -1134,7 +1273,10 @@ mod tests {
     /// Validate generated declarations when the extension's compiler is installed.
     fn assert_typescript(output: &str, assertions: &str) {
         use std::io::Write;
-        use std::process::{Command, Stdio};
+        use std::process::{
+            Command,
+            Stdio,
+        };
 
         let compiler = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../extensions/vscode/client/node_modules/typescript/lib/typescript.js");
@@ -1185,7 +1327,8 @@ if (diagnostics.length) {
 
     #[test]
     fn defaults_do_not_change_types_in_a_target_without_defaulting() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
         let source = concat!(
             "pub type DefaultFalse = bool @default(false); ",
             "pub type OptionalFalse = ?bool @default(false); ",
@@ -1269,7 +1412,8 @@ const missingPresent: Present = undefined;
     }
     #[test]
     fn reexports_keep_runtime_values_and_imports_only_referenced_types() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
 
         let other = concat!(
             "pub type Kind = enum { A: 1, B: 2 }; ",
@@ -1329,8 +1473,8 @@ const missingPresent: Present = undefined;
         );
         assert!(
             output.contains(concat!(
-                "export { Kind, type Big, type Colors, Colors_TYPE_VALUES, ",
-                "type Pair, Pair_TYPE_VALUES, type Text } from \"./other\";\n"
+                "export { Kind, type Big, Colors, ",
+                "Pair, type Text } from \"./other\";\n"
             )),
             "{output}"
         );
@@ -1338,8 +1482,89 @@ const missingPresent: Present = undefined;
     }
 
     #[test]
+    fn enum_annotations_rename_the_tagged_union_fields() {
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
+
+        let source = concat!(
+            "pub type Named = enum { A: string, B: bool } ",
+            "@TS::enum_discriminant(\"type\") @TS::enum_value(\"data\"); ",
+            "pub type Default = enum { A: string };",
+        );
+        let tokens = Lexer::tokenize(source).unwrap();
+        let (ast, diagnostics) = Parser::parse(&tokens, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let mut generator = TsGenerator::new();
+        generator.set_source(source);
+        generator.on_before_ast(&ast, &mut Vec::new());
+        let output = &generator.out;
+
+        assert!(
+            output.contains(concat!(
+                "export type Named =\n",
+                "  | { type: \"A\"; data: string }\n",
+                "  | { type: \"B\"; data: boolean };\n"
+            )),
+            "{output}"
+        );
+        assert!(
+            output.contains("export type Default =\n  | { kind: \"A\"; value: string };\n"),
+            "{output}"
+        );
+    }
+
+    #[test]
+    fn enum_discriminant_and_value_fields_must_differ() {
+        for source in [
+            "type T = enum { A: string } @TS::enum_discriminant(\"value\");",
+            "type T = enum { A: string } @TS::enum_value(\"kind\");",
+        ] {
+            let errors = ts_analyzer_errors(source);
+            assert_eq!(errors.len(), 1, "{source}: {errors:#?}");
+            assert!(errors[0].message.contains("must differ"), "{errors:#?}");
+        }
+        assert!(
+            ts_analyzer_errors("type T = enum { A: string } @TS::enum_value(\"data\");").is_empty()
+        );
+    }
+
+    #[test]
+    fn enum_discriminant_and_value_set_to_the_same_name_are_rejected() {
+        let source = concat!(
+            "type T = enum { A: string } ",
+            "@TS::enum_discriminant(\"kill_the_wabbit\") ",
+            "@TS::enum_value(\"kill_the_wabbit\");",
+        );
+        let errors = ts_analyzer_errors(source);
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(
+            errors[0].message.contains("both are 'kill_the_wabbit'"),
+            "{errors:#?}"
+        );
+        assert_eq!(errors[0].location.text(source), "TS::enum_value");
+    }
+
+    fn ts_analyzer_errors(source: &str) -> Vec<XenoDiagnostic> {
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
+
+        let tokens = Lexer::tokenize(source).unwrap();
+        let (ast, diagnostics) = Parser::parse(&tokens, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let Declaration::Type { ty, .. } = &ast[0] else {
+            panic!("expected a type declaration");
+        };
+        let mut analyzer = TsAnalyzer::default();
+        analyzer.set_source(source);
+        let mut errors = Vec::new();
+        analyzer.on_before_type(ty, &mut errors);
+        errors
+    }
+
+    #[test]
     fn deprecated_marks_each_generated_declaration_with_jsdoc() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
 
         let source = concat!(
             "/** Use Current instead. */ pub type OldText = string @deprecated; ",
@@ -1364,9 +1589,9 @@ const missingPresent: Present = undefined;
             "export interface OldRecord {",
             "export enum OldEnum {",
             "export type OldGeneric<T> =",
-            "export const OldColors_TYPE_VALUES =",
+            "export const OldColors =",
             "export type OldColors =",
-            "export const OldTuple_TYPE_VALUES =",
+            "export const OldTuple =",
             "export type OldTuple =",
         ] {
             assert!(
@@ -1381,7 +1606,8 @@ const missingPresent: Present = undefined;
 
     #[test]
     fn deprecated_reasons_are_jsdoc_text_on_both_constants_and_aliases() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
 
         let source = "pub type Old = set [\"red\"] @deprecated(\"Use NewType.\nKeep */ inside documentation.\");";
         let tokens = Lexer::tokenize(source).unwrap();
@@ -1435,7 +1661,8 @@ const missingPresent: Present = undefined;
 
     #[test]
     fn unions_dedupe_members_that_map_to_the_same_typescript_type() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
         let source = "type A = |string|u32|f64|bool; type B = |?u32|?f64|string;";
         let tokens = Lexer::tokenize(source).unwrap();
         let (ast, diagnostics) = Parser::parse(&tokens, source);
@@ -1455,7 +1682,8 @@ const missingPresent: Present = undefined;
 
     #[test]
     fn optional_generic_arguments_keep_their_optionality() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
         let source = "type A = Arr<?T>; type B = Dict<string, ?T>; type C = Keyof<?T>;";
         let tokens = Lexer::tokenize(source).unwrap();
         let (ast, diagnostics) = Parser::parse(&tokens, source);
@@ -1634,7 +1862,7 @@ const missingPresent: Present = undefined;
 
         assert_eq!(
             out,
-            "export const A_TYPE_VALUES = [\"a\", \"b\"] as const;\nexport type A = (typeof A_TYPE_VALUES)[number];\n\n"
+            "export const A = [\"a\", \"b\"] as const;\nexport type A = (typeof A)[number];\n\n"
         );
     }
 
@@ -1663,7 +1891,7 @@ const missingPresent: Present = undefined;
 
         assert_eq!(
             out,
-            "export const A_TYPE_VALUES = [\"a\", \"b\"] as const satisfies readonly string[];\nexport type A = (typeof A_TYPE_VALUES)[number];\n\n"
+            "export const A = [\"a\", \"b\"] as const satisfies readonly string[];\nexport type A = (typeof A)[number];\n\n"
         );
     }
 
@@ -1705,13 +1933,14 @@ const missingPresent: Present = undefined;
 
         assert_eq!(
             out,
-            "export const P_TYPE_VALUES = [\"a\", \"b\"] as const;\nexport type P = typeof P_TYPE_VALUES;\n\n"
+            "export const P = [\"a\", \"b\"] as const;\nexport type P = typeof P;\n\n"
         );
     }
 
     #[test]
     fn files_use_native_file_in_aliases_fields_arrays_and_generics() {
-        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
         let source = concat!(
             "pub type Upload = file; ",
             "pub type Uploads = file[]; ",

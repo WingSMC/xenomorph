@@ -183,6 +183,7 @@ impl Builder<'_> {
         let kind = match tr.kind {
             XenoTraitKind::Semantic => OwnedTraitKind::Semantic,
             XenoTraitKind::Struct => OwnedTraitKind::Struct,
+            XenoTraitKind::Enum => OwnedTraitKind::Enum,
             XenoTraitKind::Sum(member) => OwnedTraitKind::Sum(self.tr(member)?),
             XenoTraitKind::Expression => OwnedTraitKind::Expression,
             XenoTraitKind::Literal => OwnedTraitKind::Literal,

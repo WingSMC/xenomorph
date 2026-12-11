@@ -6,6 +6,8 @@ pub enum XenoTraitKind {
     Semantic,
     /// A structural trait implemented by source struct declarations.
     Struct,
+    /// A structural trait implemented by source enum declarations.
+    Enum,
     /// A structural trait implemented by sum types whose members satisfy the
     /// embedded trait.
     Sum(&'static XenoTrait),
@@ -83,6 +85,13 @@ pub static STRUCT: XenoTrait = XenoTrait {
     name: "Struct",
     documentation: Some("Implemented by source struct declarations and their aliases."),
     kind: XenoTraitKind::Struct,
+    parents: None,
+};
+
+pub static ENUM: XenoTrait = XenoTrait {
+    name: "Enum",
+    documentation: Some("Implemented by source enum declarations and their aliases."),
+    kind: XenoTraitKind::Enum,
     parents: None,
 };
 
@@ -826,6 +835,7 @@ pub static BUILTIN_TRAITS: &[&XenoTrait] = &[
     &HAS_LENGTH,
     &KEY_TRAIT,
     &STRUCT,
+    &ENUM,
     &STRING_LITERAL_SUM,
     &LITERAL_SUM,
     &EXPRESSION,
