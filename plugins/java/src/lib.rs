@@ -9,11 +9,11 @@ use xenomorph_common::parser::{
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
-    is_type_utility, required_file_type_diagnostic, simple_to_owned_type, type_to_owned_type,
-    unsupported_target_type_diagnostic, use_type_override, AnalyzerListener, FileTypeValidator,
-    OwnedField, OwnedLiteral, OwnedSet, OwnedType, ScopeInfo, TypeDefinition, TypeHierarchy,
-    XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam, XenoType as SemanticType,
-    ANY_TARGET_PARAM, EXPRESSION, USETYPE,
+    declaration_annotations, is_type_utility, required_file_type_diagnostic, simple_to_owned_type,
+    type_to_owned_type, unsupported_target_type_diagnostic, use_type_override, AnalyzerListener,
+    FileTypeValidator, OwnedField, OwnedLiteral, OwnedSet, OwnedType, ScopeInfo, TypeDefinition,
+    TypeHierarchy, XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam,
+    XenoType as SemanticType, ANY_TARGET_PARAM, EXPRESSION, USETYPE,
 };
 use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
 use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
@@ -431,6 +431,7 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
             } = decl
             {
                 let type_name = name.text(&self.source);
+                self.report_unsupported_defaults(type_name, &t.1, errors);
                 if use_type_override(&t.1, NAME, &self.source).is_some() {
                     continue;
                 }
@@ -1119,6 +1120,7 @@ impl JavaGenerator {
     ) -> String {
         let mut imports: BTreeSet<String> = BTreeSet::new();
         let class_annotations = self.class_annotations(type_lombok_decorators);
+        let builder = has_builder(&class_annotations);
 
         let mut field_block = String::new();
         for field in fields {
@@ -1144,7 +1146,14 @@ impl JavaGenerator {
                     owned_literal_to_java(literal, &java_type)
                 ));
             } else {
-                field_block.push_str(&format!("    private {java_type} {java_name};\n"));
+                self.push_field(
+                    &mut field_block,
+                    &mut imports,
+                    &field.ty,
+                    &java_type,
+                    &java_name,
+                    builder,
+                );
             }
         }
 
@@ -1219,6 +1228,7 @@ impl JavaGenerator {
     ) -> String {
         let mut imports: BTreeSet<String> = BTreeSet::new();
         let class_annotations = self.class_annotations(type_lombok_decorators);
+        let builder = has_builder(&class_annotations);
 
         // Render fields first so their imports are collected before the header.
         let mut field_block = String::new();
@@ -1252,7 +1262,14 @@ impl JavaGenerator {
                     literal_to_java(literal, &java_type)
                 ));
             } else {
-                field_block.push_str(&format!("    private {java_type} {java_name};\n"));
+                self.push_field(
+                    &mut field_block,
+                    &mut imports,
+                    &simple_to_owned_type(value, &self.source),
+                    &java_type,
+                    &java_name,
+                    builder,
+                );
             }
         }
 
@@ -1277,6 +1294,7 @@ impl JavaGenerator {
     ) -> String {
         let mut imports: BTreeSet<String> = BTreeSet::new();
         let class_annotations = self.class_annotations(type_lombok_decorators);
+        let builder = has_builder(&class_annotations);
         imports.insert("com.google.gson.annotations.SerializedName".to_string());
 
         let mut field_block = String::new();
@@ -1295,7 +1313,14 @@ impl JavaGenerator {
                     literal_to_java(literal, &java_type)
                 ));
             } else {
-                field_block.push_str(&format!("    private {java_type} item{index};\n"));
+                self.push_field(
+                    &mut field_block,
+                    &mut imports,
+                    &simple_to_owned_type(item, &self.source),
+                    &java_type,
+                    &format!("item{index}"),
+                    builder,
+                );
             }
         }
 
@@ -1308,6 +1333,158 @@ impl JavaGenerator {
             Some("JsonTuple"),
             &field_block,
         )
+    }
+
+    /// A mutable field, initialized from the nearest `@default` or
+    /// `@defaultIfMissing` on the field type's alias chain.
+    fn push_field(
+        &self,
+        field_block: &mut String,
+        imports: &mut BTreeSet<String>,
+        ty: &OwnedType,
+        java_type: &str,
+        java_name: &str,
+        builder: bool,
+    ) {
+        // Unsupported values were reported by `report_unsupported_defaults`.
+        let initializer = self
+            .type_hierarchy
+            .type_annotation_any(ty, &["default", "defaultIfMissing"])
+            .and_then(|annotation| annotation.arguments.first())
+            .filter(|value| !is_null(value))
+            .and_then(|value| {
+                self.java_value(value, &self.resolve_keeping_overrides(ty), imports)
+                    .ok()
+            });
+        let Some(initializer) = initializer else {
+            field_block.push_str(&format!("    private {java_type} {java_name};\n"));
+            return;
+        };
+        // Lombok builders ignore field initializers without `@Builder.Default`.
+        if builder {
+            field_block.push_str("    @Builder.Default\n");
+        }
+        field_block.push_str(&format!(
+            "    private {java_type} {java_name} = {initializer};\n"
+        ));
+    }
+
+    /// Rejects `@default` values that `java_value` cannot express.
+    fn report_unsupported_defaults(
+        &self,
+        type_name: &str,
+        annotations: &[Annotation],
+        errors: &mut Vec<XenoDiagnostic>,
+    ) {
+        let Some(definition) = self.type_hierarchy.get_type(type_name) else {
+            return;
+        };
+        let target = self.resolve_keeping_overrides(&OwnedType::Qualified {
+            module_path: definition.module_path.clone(),
+            name: type_name.to_string(),
+            arguments: Vec::new(),
+        });
+        for annotation in annotations {
+            let Some(value) =
+                declaration_annotations(std::slice::from_ref(annotation), &self.source)
+                    .into_iter()
+                    .filter(|declared| {
+                        matches!(declared.name.as_str(), "default" | "defaultIfMissing")
+                    })
+                    .find_map(|declared| declared.arguments.into_iter().next())
+                    .filter(|value| !is_null(value))
+            else {
+                continue;
+            };
+            if let Err(reason) = self.java_value(&value, &target, &mut BTreeSet::new()) {
+                let location = annotation_range(annotation, &self.source);
+                errors.push(XenoDiagnostic {
+                    tags: vec![],
+                    location,
+                    message: format!(
+                        "`@{}` can't be expressed by the java plugin: {reason}.",
+                        location.text(&self.source)
+                    ),
+                    severity: XenoDiagSeverity::Err,
+                });
+            }
+        }
+    }
+
+    /// The Java expression of a default value for `target`, or why Java
+    /// cannot express it inline.
+    fn java_value(
+        &self,
+        value: &OwnedType,
+        target: &OwnedType,
+        imports: &mut BTreeSet<String>,
+    ) -> Result<String, String> {
+        let target = match target {
+            OwnedType::Optional(inner) => inner.as_ref(),
+            target => target,
+        };
+        let definition = match target {
+            OwnedType::Named { name, .. } => self.type_hierarchy.get_type(name),
+            OwnedType::Qualified {
+                module_path, name, ..
+            } => self
+                .type_hierarchy
+                .get_type_in(module_path.as_deref(), name),
+            _ => None,
+        };
+        let java_type = self.owned_type_to_java(target, imports);
+        match value {
+            OwnedType::Literal(literal) => Ok(
+                match definition.and_then(|definition| self.literal_enum(definition)) {
+                    Some(literal_enum) => format!(
+                        "{java_type}.fromValue({})",
+                        java_default_literal(literal, literal_enum.value_type)
+                    ),
+                    None => java_default_literal(literal, &java_type),
+                },
+            ),
+            _ if is_null(value) => Ok("null".to_string()),
+            OwnedType::Tuple(items) => {
+                let (collection, element) = match target {
+                    OwnedType::Array(element) => ("ArrayList", Some(element.as_ref())),
+                    OwnedType::Named { name, arguments } if name == "array" => {
+                        ("ArrayList", arguments.first())
+                    }
+                    OwnedType::Set(set) => ("HashSet", set.element_type.as_deref()),
+                    _ => return Err(format!("'{java_type}' is not a list or set")),
+                };
+                imports.insert(format!("java.util.{collection}"));
+                if items.is_empty() {
+                    return Ok(format!("new {collection}<>()"));
+                }
+                let element = self.resolve_keeping_overrides(
+                    element.ok_or_else(|| format!("'{java_type}' has no element type"))?,
+                );
+                let items = items
+                    .iter()
+                    .map(|item| self.java_value(item, &element, imports))
+                    .collect::<Result<Vec<_>, _>>()?;
+                imports.insert("java.util.Arrays".to_string());
+                Ok(format!(
+                    "new {collection}<>(Arrays.asList({}))",
+                    items.join(", ")
+                ))
+            }
+            OwnedType::Struct(fields) if fields.is_empty() => {
+                if java_type.starts_with("Map<") {
+                    imports.insert("java.util.HashMap".to_string());
+                    Ok("new HashMap<>()".to_string())
+                } else if definition.is_some_and(|definition| self.generates_class(definition)) {
+                    Ok(format!("new {java_type}()"))
+                } else {
+                    Err(format!("'{java_type}' is not a generated class or a map"))
+                }
+            }
+            OwnedType::Struct(_) => {
+                Err("Java has no inline value for a struct with fields".to_string())
+            }
+            _ => Err("Java has no inline value for it".to_string()),
+        }
     }
 
     /// Determines the Lombok class-level annotations for a generated class,
@@ -2097,6 +2274,53 @@ fn owned_literal_to_java(literal: &OwnedLiteral, java_type: &str) -> String {
         }
         OwnedLiteral::Float { value, .. } => format!("{value}D"),
     }
+}
+
+/// Like `owned_literal_to_java`, but integer literals also convert to boxed
+/// floating and narrow integer types, which Java does not do implicitly.
+fn java_default_literal(literal: &OwnedLiteral, java_type: &str) -> String {
+    match (literal, java_type) {
+        (OwnedLiteral::Integer { value, .. }, "Double" | "double") => format!("{value}D"),
+        (OwnedLiteral::Integer { value, .. }, "Float" | "float") => format!("{value}F"),
+        (OwnedLiteral::Integer { value, .. }, "Short" | "short") => format!("(short) {value}"),
+        (OwnedLiteral::Integer { value, .. }, "Byte" | "byte") => format!("(byte) {value}"),
+        _ => owned_literal_to_java(literal, java_type),
+    }
+}
+
+fn is_null(value: &OwnedType) -> bool {
+    matches!(value, OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
+}
+
+/// The source range from an annotation's name to its closing parenthesis.
+fn annotation_range(annotation: &Annotation, source: &str) -> TokenData {
+    let start = annotation.ident.start as usize;
+    let mut end = annotation.ident.end as usize;
+    if !annotation.params.is_empty() {
+        let mut depth = 0;
+        let mut in_string = false;
+        for (offset, character) in source[end..].char_indices() {
+            match character {
+                '"' => in_string = !in_string,
+                '(' if !in_string => depth += 1,
+                ')' if !in_string => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end += offset + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    TokenData::new(start, end)
+}
+
+fn has_builder(class_annotations: &[String]) -> bool {
+    class_annotations
+        .iter()
+        .any(|annotation| decorator_base(annotation) == "Builder")
 }
 
 fn literal_to_java(literal: &Literal, java_type: &str) -> String {
@@ -4165,6 +4389,72 @@ mod tests {
         assert!(holder.contains("private JsonElement maybe;"));
         assert!(holder.contains("private List<JsonElement> many;"));
         assert!(holder.contains("private Raw raw;"));
+    }
+
+    #[test]
+    fn default_values_initialize_fields() {
+        let source = concat!(
+            "type Tags = string[] @default([]); ",
+            "type Ratios = f64[] @default([1, 2.5]); ",
+            "type Port = u16 @default(8080); ",
+            "type Ratio = f64 @default(1); ",
+            "type Name = ?string @defaultIfMissing(\"anon\"); ",
+            "type Meta = Dict<string, string> @default({}); ",
+            "type Color = set [\"red\", \"green\"]; ",
+            "type Fav = Color @default(\"red\"); ",
+            "type Inner = { debug: ?bool }; ",
+            "type Opts = Inner @default({}); ",
+            "type Plain = { tags: Tags, ratios: Ratios, port: Port, ratio: Ratio, name: Name, \
+             meta: Meta, fav: Fav, opts: Opts, bare: string } @java::Builder;",
+        );
+        let ast = parse(source);
+        let mut generator = generator_with_declarations(&ast, source);
+        let mut errors = Vec::new();
+
+        generator.on_before_ast(&ast, &mut errors);
+
+        assert!(errors.is_empty(), "{errors:?}");
+        let plain = generated(&generator, "Plain");
+        for expected in [
+            "import java.util.ArrayList;",
+            "import java.util.Arrays;",
+            "import java.util.HashMap;",
+            "private List<String> tags = new ArrayList<>();",
+            "private List<Double> ratios = new ArrayList<>(Arrays.asList(1D, 2.5D));",
+            "private Integer port = 8080;",
+            "private Double ratio = 1D;",
+            "private String name = \"anon\";",
+            "private Map<String, String> meta = new HashMap<>();",
+            "private Color fav = Color.fromValue(\"red\");",
+            "private Inner opts = new Inner();",
+            "private String bare;",
+        ] {
+            assert!(plain.contains(expected), "missing {expected:?} in\n{plain}");
+        }
+        assert_eq!(plain.matches("@Builder.Default").count(), 8, "{plain}");
+    }
+
+    #[test]
+    fn unsupported_default_values_are_errors() {
+        let source = concat!(
+            "type Inner = { debug: ?bool }; ",
+            "type Opts = Inner @default({ debug: true }); ",
+            "type Pair = [string, u8] @default([\"a\", 1]); ",
+            "type Missing = ?string @defaultIfMissing(null); ",
+            "type Holder = { opts: Opts, pair: Pair, missing: Missing };",
+        );
+        let ast = parse(source);
+        let mut generator = generator_with_declarations(&ast, source);
+        let mut errors = Vec::new();
+
+        generator.on_before_ast(&ast, &mut errors);
+
+        let messages: Vec<_> = errors.iter().map(|error| error.message.as_str()).collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages[0]
+            .starts_with("`@default({ debug: true })` can't be expressed by the java plugin"));
+        assert!(messages[1].starts_with("`@default([\"a\", 1])` can't be expressed"));
+        assert_eq!(errors[0].location.text(source), "default({ debug: true })");
     }
 
     #[test]

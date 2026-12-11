@@ -190,6 +190,18 @@ emits Java `@Deprecated` and a Javadoc `@deprecated` tag on the generated class,
 enum, or constant. The optional reason appears in the tag. Scalar aliases are
 expanded into their underlying types and have no separate declaration to mark.
 
+## Default values
+
+`@default(...)` and `@defaultIfMissing(...)` on a field's type become field
+initializers: literals as Java literals, literal-enum values as
+`Color.fromValue(...)`, `[]` as `new ArrayList<>()` (or `HashSet` for sets),
+non-empty lists as `new ArrayList<>(Arrays.asList(...))`, and `{}` as
+`new HashMap<>()` for dictionaries or `new Inner()` for generated classes.
+`null` emits no initializer. Values Java cannot express inline, such as
+non-empty structs or lists for tuple types, are errors. Classes with Lombok
+`@Builder` get `@Builder.Default` on these fields. Gson applies initializers
+only when the class has a no-argument constructor.
+
 ## Plugin lifecycle
 
 The Java generator uses the [versioned plugin SDK](../../docs/PLUGINS.md).
