@@ -65,15 +65,16 @@ or generate multipart parsing or file serialization.
 
 The plugin generates these Python constructs:
 
-| Xenomorph declaration                                          | Python output                                                 |
-| -------------------------------------------------------------- | ------------------------------------------------------------- |
-| Struct `{ ... }`                                               | `class Name(BaseModel)`                                       |
-| Intersection of structs, `Pick`, `Omit`, `Partial`, `Complete` | `class Name(BaseModel)` with the resolved fields              |
-| Generic struct `type Page<T> = { ... }`                        | `class Page[T](BaseModel)`                                    |
-| Enum of integer values                                         | `class Name(IntEnum)`                                         |
-| Enum with a float value                                        | `class Name(Enum)`                                            |
-| Other enum                                                     | A discriminated union of variant models (see [Enums](#enums)) |
-| Any other type                                                 | `type Name = ...` alias                                       |
+| Xenomorph declaration                   | Python output                                                 |
+| --------------------------------------- | ------------------------------------------------------------- |
+| Struct `{ ... }`                        | `class Name(BaseModel)`                                       |
+| Intersection of structs                 | `class Name(A, B)` (see [Intersections](#intersections))      |
+| `Pick`, `Omit`, `Partial`, `Complete`   | `class Name(BaseModel)` with the resolved fields              |
+| Generic struct `type Page<T> = { ... }` | `class Page[T](BaseModel)`                                    |
+| Enum of integer values                  | `class Name(IntEnum)`                                         |
+| Enum with a float value                 | `class Name(Enum)`                                            |
+| Other enum                              | A discriminated union of variant models (see [Enums](#enums)) |
+| Any other type                          | `type Name = ...` alias                                       |
 
 Each module also has an `__all__` list of its `pub` declarations. The
 documentation comment of a declaration becomes a docstring (models) or a
@@ -267,6 +268,49 @@ Pydantic's default regex engine (Rust `regex`) does not support lookarounds or
 backreferences. To use them, set
 `@pydantic::config("regex_engine", "python-re")` on the model.
 
+### Intersections
+
+A named intersection becomes a model that inherits from every member that is
+itself a generated model, including generic specializations:
+
+```xen
+type ModelA = { id: i32 };
+type ModelB = { name: string };
+type Combined = &ModelA&ModelB;
+
+type Base<X, Y> = { x: X, y: Y };
+type Extra<Z> = { z: Z };
+type Child<Y, Z> = &Base<i32, Y>&Extra<Z>;
+```
+
+```python
+class Combined(ModelA, ModelB):
+    pass
+
+
+class Child[Y, Z](Base[Annotated[int, Field(ge=-2147483648, le=2147483647)], Y], Extra[Z]):
+    pass
+```
+
+Instances pass `isinstance` checks for every base, and the bases' validators
+and configuration are inherited.
+
+- The model only redeclares a field when the bases that declare it do not
+  all give it the merged type. For example, `&Wide&Tight` with
+  `id: string` and `id: "a"` redeclares `id: Literal["a"]`.
+- `Pick`, `Omit`, `Partial`, and `Complete` members are not classes. Their
+  fields are declared on the model.
+- `Dict<K, V>` members set `extra="allow"`.
+- A member already inherited through another member is left out, so
+  `&ModelA&Combined` becomes `class Name(Combined)`. This keeps a valid
+  method resolution order.
+- Model validators of an inheriting model are named after the class, so they
+  do not replace the validators of its bases.
+
+The core analyzer rejects an intersection whose required fields have no
+common value, such as `{ a: string }` with `{ a: u8 }`. No model is generated
+in that case. See [Union, intersection, and bottom types](../../docs/GRAMMAR.md#union-intersection-and-bottom-types).
+
 ### Enums
 
 An enum with only integer values becomes an `IntEnum`:
@@ -386,7 +430,9 @@ refer to functions in that generated module. An empty block causes a warning.
 
 - Inline structs and enums inside other types are not supported. Declare them
   as named types. The plugin reports an error and generates `dict[str, Any]`.
-- An intersection of non-struct types is not supported. The plugin reports a
-  warning and uses the first member.
+- A non-struct intersection, or an inline one such as a field typed `&A&B`,
+  has no Python equivalent. If one member is assignable to all others, the plugin uses that
+  member. Otherwise, it reports a warning and uses the first member. Declare
+  the intersection as a named type to generate an inheriting model.
 - A Python keyword or builtin, such as `list` or `type`, cannot be a type or
   generic parameter name.

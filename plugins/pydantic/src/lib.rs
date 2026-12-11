@@ -21,8 +21,8 @@ use xenomorph_common::plugins::{CustomDeclarationMatcher, CustomDeclarationResul
 use xenomorph_common::semantic::{
     required_file_type_diagnostic, simple_to_owned_type, type_to_owned_type,
     unsupported_target_type_diagnostic, use_type_override, AnalyzerListener, DeclarationAnnotation,
-    FileTypeValidator, OwnedField, OwnedLiteral, OwnedType, ScopeInfo, TypeHierarchy,
-    XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam, ANY_TARGET_PARAM,
+    FileTypeValidator, OwnedField, OwnedLiteral, OwnedType, ScopeInfo, TypeDefinition,
+    TypeHierarchy, XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam, ANY_TARGET_PARAM,
     LITERAL_VALUE_PARAM, STRING_LITERAL, STRING_VALUE_PARAM, STRUCT, USETYPE,
 };
 use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
@@ -1034,7 +1034,9 @@ impl Imports {
 #[derive(Default)]
 struct ModelOptions<'a> {
     allows_extra: bool,
-    base: Option<&'a str>,
+    bases: &'a [String],
+    /// Fields every declaring base already provides with the same type.
+    inherited: HashSet<String>,
 }
 
 struct PydanticGenerator {
@@ -1241,8 +1243,9 @@ impl PydanticGenerator {
     }
 
     /// Intersections and struct utilities become models with their resolved
-    /// fields; `Dict` members type the model's extra keys. Anything else falls
-    /// back to an alias.
+    /// fields; `Dict` members type the model's extra keys. Model members of an
+    /// intersection become base classes, so only fields they do not already
+    /// provide are redeclared. Anything else falls back to an alias.
     fn struct_shaped(
         &self,
         name: &str,
@@ -1252,35 +1255,174 @@ impl PydanticGenerator {
         annotations: &[Annotation],
     ) -> (String, Vec<String>) {
         let owned = type_to_owned_type(ty, &self.source);
-        let base = match ty {
-            Type::Simple(SimpleType::Identifier(identifier, Some(_)))
+        let bases = match (ty, &owned) {
+            (Type::Simple(SimpleType::Identifier(identifier, Some(_))), _)
                 if !STRUCT_UTILITIES.contains(&identifier.text(&self.source)) =>
             {
-                Some(self.render(&owned))
+                vec![owned.clone()]
             }
-            _ => None,
+            (Type::Intersection(_), OwnedType::Intersection(members)) => self.model_bases(members),
+            _ => vec![],
         };
         match self.type_hierarchy.struct_shape_preserving_aliases(&owned) {
-            Ok(Some(shape)) => (
-                self.model(
-                    name,
-                    params,
-                    docs,
-                    &shape.fields,
-                    annotations,
-                    ModelOptions {
-                        allows_extra: !shape.dicts.is_empty(),
-                        base: base.as_deref(),
-                    },
-                ),
-                vec![],
-            ),
+            Ok(Some(shape)) => {
+                let inherited = self.inherited_fields(&bases, &shape.fields);
+                let bases: Vec<String> = bases.iter().map(|base| self.render(base)).collect();
+                (
+                    self.model(
+                        name,
+                        params,
+                        docs,
+                        &shape.fields,
+                        annotations,
+                        ModelOptions {
+                            allows_extra: !shape.dicts.is_empty(),
+                            bases: &bases,
+                            inherited,
+                        },
+                    ),
+                    vec![],
+                )
+            }
             Ok(None) => (self.alias(name, params, docs, ty, annotations), vec![]),
             Err(error) => {
                 self.report(XenoDiagSeverity::Err, error.to_string());
                 (self.alias(name, params, docs, ty, annotations), vec![])
             }
         }
+    }
+
+    fn definition(&self, ty: &OwnedType, context: Option<&str>) -> Option<&TypeDefinition> {
+        match ty {
+            OwnedType::Named { name, .. } => match context {
+                Some(_) => self.type_hierarchy.get_type_from(context, name),
+                None => self.type_hierarchy.get_type(name),
+            },
+            OwnedType::Qualified {
+                module_path: module_path @ Some(_),
+                name,
+                ..
+            } => self
+                .type_hierarchy
+                .get_type_in(module_path.as_deref(), name),
+            _ => None,
+        }
+    }
+
+    /// The declaration `ty` references when that declaration is generated as
+    /// a model class, which can then be subclassed. Mirrors `type_declaration`.
+    fn model_declaration(&self, ty: &OwnedType, context: Option<&str>) -> Option<&TypeDefinition> {
+        let definition = self.definition(ty, context)?;
+        if definition.use_type(NAMESPACE).is_some() {
+            return None;
+        }
+        let is_model = match definition.body.as_ref()? {
+            OwnedType::Struct(_) | OwnedType::Intersection(_) => true,
+            target @ (OwnedType::Named { name, arguments }
+            | OwnedType::Qualified {
+                name, arguments, ..
+            }) if !arguments.is_empty() => {
+                STRUCT_UTILITIES.contains(&name.as_str())
+                    || (definition.generic_params.is_empty()
+                        && self
+                            .definition(target, definition.module_path.as_deref())
+                            .is_some_and(|target| {
+                                matches!(target.body, Some(OwnedType::Struct(_)))
+                            }))
+            }
+            _ => false,
+        };
+        let reference = OwnedType::Qualified {
+            module_path: definition.module_path.clone(),
+            name: definition.name.clone(),
+            arguments: match ty {
+                OwnedType::Named { arguments, .. } | OwnedType::Qualified { arguments, .. } => {
+                    arguments.clone()
+                }
+                _ => vec![],
+            },
+        };
+        (is_model && matches!(self.type_hierarchy.struct_shape(&reference), Ok(Some(_))))
+            .then_some(definition)
+    }
+
+    /// Collects the model declarations a generated class inherits from.
+    fn model_ancestors(
+        &self,
+        definition: &TypeDefinition,
+        ancestors: &mut HashSet<(Option<String>, String)>,
+    ) {
+        let context = definition.module_path.as_deref();
+        let parents = match &definition.body {
+            Some(OwnedType::Intersection(members)) => members.iter().collect::<Vec<_>>(),
+            Some(
+                parent @ (OwnedType::Named { name, arguments }
+                | OwnedType::Qualified {
+                    name, arguments, ..
+                }),
+            ) if !arguments.is_empty() && !STRUCT_UTILITIES.contains(&name.as_str()) => {
+                vec![parent]
+            }
+            _ => vec![],
+        };
+        for parent in parents {
+            if let Some(parent) = self.model_declaration(parent, context) {
+                let key = (parent.module_path.clone(), parent.name.clone());
+                if ancestors.insert(key) {
+                    self.model_ancestors(parent, ancestors);
+                }
+            }
+        }
+    }
+
+    /// Intersection members that become base classes. Duplicates and members
+    /// another base already inherits are dropped to keep a consistent MRO.
+    fn model_bases(&self, members: &[OwnedType]) -> Vec<OwnedType> {
+        let candidates: Vec<_> = members
+            .iter()
+            .filter_map(|member| {
+                let definition = self.model_declaration(member, None)?;
+                let mut ancestors = HashSet::new();
+                self.model_ancestors(definition, &mut ancestors);
+                let key = (definition.module_path.clone(), definition.name.clone());
+                Some((member, key, ancestors))
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        candidates
+            .iter()
+            .filter(|(_, key, _)| {
+                !candidates
+                    .iter()
+                    .any(|(_, _, ancestors)| ancestors.contains(key))
+                    && seen.insert(key.clone())
+            })
+            .map(|(member, ..)| (*member).clone())
+            .collect()
+    }
+
+    /// Fields every base that declares them already provides unchanged.
+    fn inherited_fields(&self, bases: &[OwnedType], fields: &[OwnedField]) -> HashSet<String> {
+        let shapes: Vec<Vec<OwnedField>> = bases
+            .iter()
+            .map(
+                |base| match self.type_hierarchy.struct_shape_preserving_aliases(base) {
+                    Ok(Some(shape)) => shape.fields,
+                    _ => vec![],
+                },
+            )
+            .collect();
+        fields
+            .iter()
+            .filter(|field| {
+                let mut declared = shapes
+                    .iter()
+                    .filter_map(|shape| shape.iter().find(|base| base.name == field.name))
+                    .peekable();
+                declared.peek().is_some() && declared.all(|base| base == *field)
+            })
+            .map(|field| field.name.clone())
+            .collect()
     }
 
     fn ast_fields(&self, fields: &[KeyValExpr]) -> Vec<OwnedField> {
@@ -1310,7 +1452,11 @@ impl PydanticGenerator {
         annotations: &[Annotation],
         options: ModelOptions<'_>,
     ) -> String {
-        let ModelOptions { allows_extra, base } = options;
+        let ModelOptions {
+            allows_extra,
+            bases,
+            inherited,
+        } = options;
         let mut config = FieldArgs::default();
         let mut validators: Vec<(&str, String)> = Vec::new();
         let mut deprecated = None;
@@ -1390,12 +1536,16 @@ impl PydanticGenerator {
         let mut alias_names = HashSet::new();
         for (field, python_name) in fields.iter().zip(&python_names) {
             aliased |= python_name != &field.name;
-            lines.push(self.field_line(
-                python_name,
-                &field.name,
-                &field.ty,
-                field.documentation.as_deref(),
-            ));
+            // Inherited fields still take part in alias handling below,
+            // because these methods override the bases' methods of the same name.
+            if !inherited.contains(&field.name) {
+                lines.push(self.field_line(
+                    python_name,
+                    &field.name,
+                    &field.ty,
+                    field.documentation.as_deref(),
+                ));
+            }
             if let Some(alias) = self
                 .field_alias(&field.ty)
                 .filter(|alias| *alias != field.name)
@@ -1421,13 +1571,21 @@ impl PydanticGenerator {
             config.set("populate_by_name", "True".into());
         }
 
-        let base_model = self.symbol("pydantic", "BaseModel");
         let mut output = String::new();
         if let Some(message) = &deprecated {
             let decorator = self.symbol("typing_extensions", "deprecated");
             output.push_str(&format!("@{decorator}({})\n", python_string(message)));
         }
-        output.push_str(&self.class_header(name, params, base.unwrap_or(&base_model)));
+        let base = match bases.is_empty() {
+            true => self.symbol("pydantic", "BaseModel"),
+            false => bases.join(", "),
+        };
+        output.push_str(&self.class_header(name, params, &base));
+        // Subclasses must not override the user validators of their bases.
+        let prefix = match bases.is_empty() {
+            true => "_xeno".to_string(),
+            false => format!("_xeno_{name}"),
+        };
         let mut sections = Vec::new();
         if let Some(docs) = docs.filter(|docs| !docs.trim().is_empty()) {
             sections.push(python_docstring(docs, "    "));
@@ -1485,13 +1643,13 @@ impl PydanticGenerator {
             let decorator = self.symbol("pydantic", "model_validator");
             sections.push(match *mode {
                 "after" => format!(
-                    "    @{decorator}(mode=\"after\")\n    def _xeno_after_validator_{index}(self):\n        return {function}(self)\n"
+                    "    @{decorator}(mode=\"after\")\n    def {prefix}_after_validator_{index}(self):\n        return {function}(self)\n"
                 ),
                 "before" => format!(
-                    "    @{decorator}(mode=\"before\")\n    @classmethod\n    def _xeno_before_validator_{index}(cls, data):\n        return {function}(data)\n"
+                    "    @{decorator}(mode=\"before\")\n    @classmethod\n    def {prefix}_before_validator_{index}(cls, data):\n        return {function}(data)\n"
                 ),
                 _ => format!(
-                    "    @{decorator}(mode=\"wrap\")\n    @classmethod\n    def _xeno_wrap_validator_{index}(cls, data, handler):\n        return {function}(data, handler)\n"
+                    "    @{decorator}(mode=\"wrap\")\n    @classmethod\n    def {prefix}_wrap_validator_{index}(cls, data, handler):\n        return {function}(data, handler)\n"
                 ),
             });
         }
@@ -2094,9 +2252,17 @@ impl PydanticGenerator {
                 format!("dict[str, {}]", self.symbol("typing", "Any"))
             }
             OwnedType::Intersection(items) => {
+                let narrowest = items.iter().find(|item| {
+                    items
+                        .iter()
+                        .all(|other| self.type_hierarchy.is_assignable_to(item, other))
+                });
+                if let Some(narrowest) = narrowest {
+                    return self.render(narrowest);
+                }
                 self.report(
                     XenoDiagSeverity::Warn,
-                    "Pydantic has no intersection type; only the first member is enforced. Declare struct intersections as named types to merge their fields."
+                    "Pydantic has no inline intersection type; only the first member is enforced. Declare the intersection as a named type to generate a model inheriting from each member."
                         .into(),
                 );
                 items

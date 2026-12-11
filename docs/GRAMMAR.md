@@ -267,6 +267,32 @@ intersection such as `& u8 & string` resolves to `NEVER` and produces an error a
 the source intersection. Intersections that might overlap are retained when
 the hierarchy cannot prove that they are empty.
 
+An intersection of structs merges their fields. A field declared by more than
+one member must satisfy every declaration:
+
+- Equal types collapse to one type.
+- A narrower type wins, for example `string` and `"x"` give `"x"`.
+- If every member declares the field optional, the merged field stays
+  optional. `?string` and `?u8` give a field that can only be `null`.
+- If at least one member requires the field and the types have no common
+  value, the intersection is an error. Nested struct fields are checked the
+  same way, and the error names the dotted field path.
+
+```xen
+type A = { a: string };
+type B = { a: u8 };
+type C =
+    & A
+    & B; // error: Field 'a' cannot be intersected because its types 'string' and 'u8' have no common value.
+```
+
+The error is reported at the first member that makes the field empty, here
+`B`. Like every semantic error, it stops code generation for the module, so no
+generator can emit a model whose field silently takes the type of one member.
+
+The [Pydantic plugin](../plugins/pydantic/README.md#intersections) generates a
+named intersection of models as a class that inherits from each member.
+
 ### Quoted field names
 
 Struct and enum keys can be quoted when their wire name is not a Xenomorph

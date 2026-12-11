@@ -283,7 +283,10 @@ fn dict_members_allow_extra_keys_and_usetype_overrides() {
         "type Picked = &Partial<Base>&Dict<string, bool>; ",
         "type Raw = &Base&Dict<string, any> @pydantic::usetype(\"dict[str, object]\");",
     ));
-    assert!(output.contains("class Open(BaseModel):\n    model_config = ConfigDict(extra=\"allow\")\n\n    id: str\n"), "{output}");
+    assert!(
+        output.contains("class Open(Base):\n    model_config = ConfigDict(extra=\"allow\")\n\n\n"),
+        "{output}"
+    );
     assert!(
         output
             .contains("class Picked(BaseModel):\n    model_config = ConfigDict(extra=\"allow\")\n"),
@@ -415,7 +418,7 @@ fn default_extra_applies_unless_overridden() {
 #[test]
 fn flattened_fields_import_their_qualified_dependencies() {
     let (output, errors) = generate_with(
-        "type Extra = { enabled: bool }; type Result = &Base & Extra;",
+        "type Extra = { enabled: bool }; type Result = &Pick<Base, \"tags\"> & Extra;",
         |generator| {
             let source = "pub type Tag = { name: string }; pub type Base = { tags: ?Tag[] };";
             let tokens = Lexer::tokenize(source).unwrap();
@@ -508,7 +511,7 @@ fn literals_sets_tuples_and_generics() {
         "{output}"
     );
     assert!(
-        output.contains("class Users(Page[str]):\n    items: list[str]\n"),
+        output.contains("class Users(Page[str]):\n    pass\n"),
         "{output}"
     );
 }
@@ -519,13 +522,88 @@ fn struct_utilities_and_intersections_become_models() {
         "type A = { a: string, b: ?u8 }; type B = { c: bool }; ",
         "type AB = &A&B; type P = Partial<A>; type Keys = Keyof<A>;",
     ));
-    assert!(output.contains("class AB(BaseModel):\n    a: str\n    b: Annotated[int, Field(ge=0, le=255)] | None = None\n    c: bool\n"), "{output}");
+    assert!(output.contains("class AB(A, B):\n    pass\n"), "{output}");
     assert!(
         output.contains("class P(BaseModel):\n    a: str | None = None\n"),
         "{output}"
     );
     assert!(
         output.contains("type Keys = Literal[\"a\", \"b\"]\n"),
+        "{output}"
+    );
+}
+
+#[test]
+fn intersections_inherit_from_every_model_member() {
+    let output = generate(concat!(
+        "type ModelA = { id: i32 }; type ModelB = { name: string }; ",
+        "type Combined = &ModelA&ModelB; ",
+        "type Base<X, Y> = { x: X, y: Y }; type Extra<Z> = { z: Z }; ",
+        "type Child<Y, Z> = &Base<i32, Y>&Extra<Z>; ",
+        "type Wide = { id: string }; type Tight = { id: \"a\" }; type Narrow = &Wide&Tight; ",
+        "type Again = &ModelA&Combined&ModelA; ",
+        "type Open = &ModelA&Dict<string, bool>; ",
+        "type Mixed = &ModelB&Partial<ModelA>;",
+    ));
+    assert!(
+        output.contains("class Combined(ModelA, ModelB):\n    pass\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("class Child[Y, Z](Base[Annotated[int, Field(ge=-2147483648, le=2147483647)], Y], Extra[Z]):\n    pass\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("class Narrow(Wide, Tight):\n    id: Literal[\"a\"]\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("class Again(Combined):\n    pass\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("class Open(ModelA):\n    model_config = ConfigDict(extra=\"allow\")\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("class Mixed(ModelB):\n    id: Annotated[int, Field(ge=-2147483648, le=2147483647)] | None = None\n"),
+        "{output}"
+    );
+    assert_python(
+        &output,
+        r#"
+combined = Combined(id=1, name='n')
+assert isinstance(combined, ModelA) and isinstance(combined, ModelB)
+assert combined.model_dump() == {'id': 1, 'name': 'n'}
+child = Child[str, int](x=1, y='y', z=3)
+assert isinstance(child, Base) and isinstance(child, Extra)
+assert child.model_dump() == {'x': 1, 'y': 'y', 'z': 3}
+assert isinstance(Again(id=1, name='n'), Combined)
+assert Open(id=1, other=True).model_extra == {'other': True}
+assert Mixed(name='n').id is None
+assert Narrow(id='a').id == 'a'
+try:
+    Narrow(id='b')
+except ValueError:
+    pass
+else:
+    raise AssertionError('Narrow must keep the narrower field type')
+"#,
+    );
+}
+
+#[test]
+fn subclass_validators_do_not_override_base_validators() {
+    let output = generate(concat!(
+        "type A = { a: string } @pydantic::after_validator(\"app.checks.a\"); type B = { b: string }; ",
+        "type AB = &A&B @pydantic::after_validator(\"app.checks.ab\");",
+    ));
+    assert!(
+        output.contains("def _xeno_after_validator_0(self):"),
+        "{output}"
+    );
+    assert!(
+        output.contains("def _xeno_AB_after_validator_0(self):"),
         "{output}"
     );
 }
@@ -913,7 +991,7 @@ else:
 #[test]
 fn alias_metadata_is_scoped_in_imports_and_flattened_intersections() {
     let (output, errors) = generate_with(
-        "type Extra = { enabled: bool }; type Copy = &Base&Extra;",
+        "type Extra = { enabled: bool }; type Copy = &Pick<Base, \"var_type\">&Extra;",
         |generator| {
             generator
                 .type_hierarchy

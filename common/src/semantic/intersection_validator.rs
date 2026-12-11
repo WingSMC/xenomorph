@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    parser::{Declaration, Type, XenoType},
+    parser::{Declaration, SimpleType, Type, XenoType},
     semantic::{simple_to_owned_type, AnalyzerListener, OwnedType, ScopeInfo},
     XenoDiagSeverity, XenoDiagnostic,
 };
@@ -50,6 +50,78 @@ impl<'context> IntersectionValidator<'context> {
             _ => candidate,
         }
     }
+
+    /// The dotted path and member types of the first required struct field
+    /// whose intersected member types are provably disjoint.
+    fn never_field(&self, candidate: &OwnedType, depth: usize) -> Option<(String, Vec<OwnedType>)> {
+        if depth > 16 {
+            return None;
+        }
+        let hierarchy = &self.scope.type_hierarchy;
+        let shape = hierarchy.struct_shape(candidate).ok()??;
+        for field in shape.fields {
+            // Optional-wrapped merges still admit `null`, so only bare intersections can be empty.
+            let OwnedType::Intersection(members) = &field.ty else {
+                continue;
+            };
+            let members = flatten_intersection(members);
+            if hierarchy.intersection_is_never(&members) {
+                return Some((field.name, members));
+            }
+            if let Some((path, members)) = self.never_field(&field.ty, depth + 1) {
+                return Some((format!("{}.{path}", field.name), members));
+            }
+        }
+        None
+    }
+
+    fn never_field_diagnostic(
+        &self,
+        items: &[SimpleType],
+        resolved: &[OwnedType],
+    ) -> Option<XenoDiagnostic> {
+        let (right, (path, members)) = (1..resolved.len()).find_map(|right| {
+            let prefix = OwnedType::Intersection(resolved[..=right].to_vec());
+            self.never_field(&prefix, 0).map(|field| (right, field))
+        })?;
+        let types = match self
+            .scope
+            .type_hierarchy
+            .first_disjoint_intersection_pair(&members)
+        {
+            Some((left, right)) => format!(
+                "'{}' and '{}'",
+                members[left].display_name(),
+                members[right].display_name()
+            ),
+            None => format!(
+                "'{}'",
+                members
+                    .iter()
+                    .map(OwnedType::display_name)
+                    .collect::<Vec<_>>()
+                    .join("', '")
+            ),
+        };
+        Some(XenoDiagnostic {
+            tags: vec![],
+            location: items[right].get_last_token(),
+            message: format!(
+                "Field '{path}' cannot be intersected because its types {types} have no common value."
+            ),
+            severity: XenoDiagSeverity::Err,
+        })
+    }
+}
+
+fn flatten_intersection(items: &[OwnedType]) -> Vec<OwnedType> {
+    items
+        .iter()
+        .flat_map(|item| match item {
+            OwnedType::Intersection(inner) => flatten_intersection(inner),
+            item => vec![item.clone()],
+        })
+        .collect()
 }
 
 impl<'src, 'context> AnalyzerListener<'src> for IntersectionValidator<'context> {
@@ -78,6 +150,7 @@ impl<'src, 'context> AnalyzerListener<'src> for IntersectionValidator<'context> 
             .map(|item| self.resolve_generic(item))
             .collect::<Vec<_>>();
         if !self.scope.type_hierarchy.intersection_is_never(&resolved) {
+            errors.extend(self.never_field_diagnostic(items, &resolved));
             return;
         }
 
@@ -239,5 +312,74 @@ mod tests {
         IntersectionValidator::new(&scope(), FIXTURE_SOURCE).on_before_type(&ty, &mut diagnostics);
 
         assert_eq!(diagnostics.len(), 1);
+    }
+
+    /// Diagnostics for the last declaration of `source`, with every
+    /// declaration registered in the scope's hierarchy.
+    fn struct_diagnostics(source: &str) -> Vec<XenoDiagnostic> {
+        let tokens = crate::lexer::Lexer::tokenize(source).unwrap();
+        let (ast, parse_errors) = crate::parser::Parser::parse(&tokens, source);
+        assert!(parse_errors.is_empty(), "{parse_errors:#?}");
+        let mut scope = scope();
+        for declaration in &ast {
+            if let Declaration::Type {
+                name, generics, ty, ..
+            } = declaration
+            {
+                scope.type_hierarchy.insert_declaration(
+                    "test",
+                    name.text(source),
+                    crate::semantic::TypeDeclarationInfo::from_ast(
+                        generics.as_deref(),
+                        &ty.0,
+                        source,
+                    ),
+                );
+            }
+        }
+        let Some(Declaration::Type { ty, .. }) = ast.last() else {
+            panic!("expected a type declaration");
+        };
+        let mut diagnostics = Vec::new();
+        IntersectionValidator::new(&scope, source).on_before_type(ty, &mut diagnostics);
+        diagnostics
+    }
+
+    #[test]
+    fn rejects_struct_fields_with_disjoint_types() {
+        let source = "type A = { a: string }; type B = { a: u8 }; type C = &A\n    &B;";
+        let diagnostics = struct_diagnostics(source);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+        assert_eq!(
+            diagnostics[0].message,
+            "Field 'a' cannot be intersected because its types 'string' and 'u8' have no common value."
+        );
+        assert_eq!(diagnostics[0].location.text(source), "B");
+    }
+
+    #[test]
+    fn rejects_nested_struct_fields_with_disjoint_types() {
+        let diagnostics = struct_diagnostics(concat!(
+            "type X = { v: string }; type Y = { v: bool }; ",
+            "type A = { inner: X }; type B = { inner: Y }; type C = &A&B;",
+        ));
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+        assert!(
+            diagnostics[0].message.starts_with("Field 'inner.v' "),
+            "{diagnostics:#?}"
+        );
+    }
+
+    #[test]
+    fn allows_struct_fields_with_overlapping_or_nullable_types() {
+        for source in [
+            "type A = { a: string }; type B = { a: string }; type C = &A&B;",
+            "type A = { a: string }; type B = { a: \"x\" }; type C = &A&B;",
+            "type A = { a: ?string }; type B = { a: ?u8 }; type C = &A&B;",
+            "type A = { a: string }; type B = { b: u8 }; type C = &A&B;",
+        ] {
+            let diagnostics = struct_diagnostics(source);
+            assert!(diagnostics.is_empty(), "{source}: {diagnostics:#?}");
+        }
     }
 }
