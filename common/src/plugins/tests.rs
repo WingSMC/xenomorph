@@ -750,6 +750,7 @@ fn generators_expand_wildcard_reexports_and_keep_private_imports_out_of_exports(
     );
     assert!(
         !entry.contains("export type { Used }")
+            && !entry.contains("import type { Api")
             && !entry.contains("Hidden")
             && !entry.contains("Helper")
             && !entry.contains("Unused")
