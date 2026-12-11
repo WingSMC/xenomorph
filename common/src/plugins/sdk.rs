@@ -185,6 +185,7 @@ pub unsafe fn initialize(
             xenomorph_plugin_api::codec::decode::<Initialization>(unsafe { input(bytes)? })
                 .map_err(|error| format!("Invalid plugin initialization: {error}"))?
                 .into_config()?;
+        crate::utils::reset_prepared_output_folders();
         let custom_matchers = load_custom_matchers(plugin)?;
         if let Some(initialize) = plugin.initialize {
             initialize(&config)?;

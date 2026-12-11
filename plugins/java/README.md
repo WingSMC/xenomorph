@@ -22,14 +22,15 @@ builder = true
 
 The available Java plugin settings are:
 
-| Setting     | Type    | Purpose                                                                                                                                                                                                      |
-| ----------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `output`    | string  | Target directory for generated `.java` files. Relative paths start at the workspace root. Package subdirectories are created below this directory. If omitted, output is written next to each source module. |
-| `package`   | string  | Package declaration used by generated Java files, such as `com.example.model`.                                                                                                                               |
-| `value`     | boolean | Add Lombok `@Value` to every generated class.                                                                                                                                                                |
-| `builder`   | boolean | Add Lombok `@Builder` to every generated class.                                                                                                                                                              |
-| `data`      | boolean | Add Lombok `@Data` to every generated class.                                                                                                                                                                 |
-| `file_type` | string  | Java reference type for uploaded files, such as `com.example.uploads.UploadFile`. Required only when generated value types use `file`.                                                                       |
+| Setting                  | Type    | Purpose                                                                                                                                                                                                      |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `output`                 | string  | Target directory for generated `.java` files. Relative paths start at the workspace root. Package subdirectories are created below this directory. If omitted, output is written next to each source module. |
+| `override_output_folder` | boolean | Delete and recreate `output` before writing generated files. Defaults to `false`.                                                                                                                            |
+| `package`                | string  | Package declaration used by generated Java files, such as `com.example.model`.                                                                                                                               |
+| `value`                  | boolean | Add Lombok `@Value` to every generated class.                                                                                                                                                                |
+| `builder`                | boolean | Add Lombok `@Builder` to every generated class.                                                                                                                                                              |
+| `data`                   | boolean | Add Lombok `@Data` to every generated class.                                                                                                                                                                 |
+| `file_type`              | string  | Java reference type for uploaded files, such as `com.example.uploads.UploadFile`. Required only when generated value types use `file`.                                                                       |
 
 Generated DTOs require Lombok. Generated tuple support also requires Gson.
 

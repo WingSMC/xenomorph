@@ -1136,3 +1136,70 @@ fn conditional_validation_is_reported_as_not_enforced() {
         "{errors:#?}"
     );
 }
+
+#[test]
+fn override_output_folder_clears_existing_target_once_when_enabled() {
+    let schema: serde_json::Value = serde_json::from_str(provide_config_schema()).unwrap();
+    assert_eq!(
+        schema["properties"]["override_output_folder"]["type"],
+        "boolean"
+    );
+
+    let root = std::env::temp_dir().join(format!(
+        "xenomorph-pydantic-override-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let make_scope = |module_path: &str| ScopeInfo {
+        module_path: module_path.into(),
+        abs_path: root.join(format!("{module_path}.xen")),
+        own_types: Vec::new(),
+        imported_types: HashMap::new(),
+        import_selections: HashMap::new(),
+        builtin_types: HashSet::new(),
+        known_annotations: HashSet::new(),
+        type_hierarchy: TypeHierarchy::default(),
+        annotations: HashMap::new(),
+    };
+
+    let keep_dir = root.join("keep");
+    fs::create_dir_all(&keep_dir).unwrap();
+    fs::write(keep_dir.join("stale.py"), "# stale").unwrap();
+    let mut keep_config = Config::default_with_workdir(root.clone());
+    keep_config.plugins.config.insert(
+        NAME.into(),
+        "{ output = 'keep' }".parse::<ConfigValue>().unwrap(),
+    );
+    let mut generator = configured_generator(&keep_config);
+    generator.on_before_module(&make_scope("first"));
+    generator.on_after_module(&make_scope("first"));
+    assert!(keep_dir.join("stale.py").exists());
+    assert!(keep_dir.join("first.py").exists());
+
+    let clean_dir = root.join("clean");
+    fs::create_dir_all(clean_dir.join("nested")).unwrap();
+    fs::write(clean_dir.join("stale.py"), "# stale").unwrap();
+    fs::write(clean_dir.join("nested/old.py"), "# old").unwrap();
+    let mut clean_config = Config::default_with_workdir(root.clone());
+    clean_config.plugins.config.insert(
+        NAME.into(),
+        "{ output = 'clean', override_output_folder = true }"
+            .parse::<ConfigValue>()
+            .unwrap(),
+    );
+    for module in ["first", "second"] {
+        let scope = make_scope(module);
+        let mut generator = configured_generator(&clean_config);
+        generator.on_before_module(&scope);
+        generator.on_after_module(&scope);
+    }
+    assert!(!clean_dir.join("stale.py").exists());
+    assert!(!clean_dir.join("nested").exists());
+    assert!(clean_dir.join("first.py").exists());
+    assert!(clean_dir.join("second.py").exists());
+
+    fs::remove_dir_all(&root).unwrap();
+}

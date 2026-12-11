@@ -15,7 +15,7 @@ use xenomorph_common::semantic::{
     XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam, XenoType as SemanticType,
     ANY_TARGET_PARAM, EXPRESSION, USETYPE,
 };
-use xenomorph_common::utils::extract_documentation;
+use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
 use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
 
 // ── Plugin registration ─────────────────────────────────────────────
@@ -193,6 +193,11 @@ fn provide_config_schema() -> &'static str {
                 "type": "string",
                 "description": "Target directory for generated .java files, relative to the workspace root. Package sub-directories are created inside it. If omitted, files are written next to their .xen sources."
             },
+            "override_output_folder": {
+                "type": "boolean",
+                "description": "Delete and recreate the configured output directory before writing generated files.",
+                "default": false
+            },
             "package": {
                 "type": "string",
                 "description": "Java package the generated DTOs belong to, e.g. `com.xyz.model`."
@@ -281,6 +286,7 @@ struct JavaGenerator {
     /// Output directory override from `[plugins.java].output`.
     /// If None, writes `.java` files next to the `.xen` source files.
     output_dir: Option<PathBuf>,
+    override_output_folder: bool,
     /// Target Java package, e.g. `com.xyz.model`.
     package: String,
     /// Blanket `@Value` on every class.
@@ -314,6 +320,7 @@ impl JavaGenerator {
             workdir: PathBuf::new(),
             abs_path: PathBuf::new(),
             module_path: String::new(),
+            override_output_folder: false,
             output_dir: None,
             package: String::new(),
             blanket_value: false,
@@ -370,6 +377,11 @@ fn configured_generator(config: &Config) -> JavaGenerator {
     if let Some(ConfigValue::Table(cfg)) = plugin_configs.get("java") {
         if let Some(ConfigValue::String(output)) = cfg.get("output") {
             generator.output_dir = Some(PathBuf::from(output));
+        }
+        if let Some(ConfigValue::Boolean(override_output_folder)) =
+            cfg.get("override_output_folder")
+        {
+            generator.override_output_folder = *override_output_folder;
         }
         if let Some(ConfigValue::String(package)) = cfg.get("package") {
             generator.package = package.clone();
@@ -557,7 +569,15 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
 
     fn on_after_module(&mut self, scope: &ScopeInfo) {
         let base = match &self.output_dir {
-            Some(dir) => self.workdir.join(dir),
+            Some(dir) => {
+                match prepare_output_folder(&self.workdir, dir, self.override_output_folder) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("✗ {} — {error}", scope.module_path);
+                        return;
+                    }
+                }
+            }
             None => self
                 .abs_path
                 .parent()
@@ -4162,5 +4182,79 @@ mod tests {
             .message
             .contains("@java::usetype(java::JsonElement)"));
         assert!(generator.files.iter().all(|(name, _)| name != "Open"));
+    }
+
+    #[test]
+    fn override_output_folder_clears_existing_target_once_when_enabled() {
+        let schema: serde_json::Value = serde_json::from_str(provide_config_schema()).unwrap();
+        assert_eq!(
+            schema["properties"]["override_output_folder"]["type"],
+            "boolean"
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "xenomorph-java-override-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let make_scope = |module_path: &str| ScopeInfo {
+            module_path: module_path.into(),
+            abs_path: root.join(format!("{module_path}.xen")),
+            own_types: Vec::new(),
+            imported_types: std::collections::HashMap::new(),
+            import_selections: std::collections::HashMap::new(),
+            builtin_types: std::collections::HashSet::new(),
+            known_annotations: std::collections::HashSet::new(),
+            type_hierarchy: TypeHierarchy::default(),
+            annotations: std::collections::HashMap::new(),
+        };
+
+        let keep_dir = root.join("keep");
+        fs::create_dir_all(keep_dir.join("com/example")).unwrap();
+        fs::write(keep_dir.join("com/example/Stale.java"), "class Stale {}").unwrap();
+        let mut keep_config = Config::default_with_workdir(root.clone());
+        keep_config.plugins.config.insert(
+            NAME.into(),
+            "{ output = 'keep', package = 'com.example' }"
+                .parse::<ConfigValue>()
+                .unwrap(),
+        );
+        let mut generator = configured_generator(&keep_config);
+        generator.on_before_module(&make_scope("first"));
+        generator
+            .files
+            .push(("First".into(), "public class First {}\n".into()));
+        generator.on_after_module(&make_scope("first"));
+        assert!(keep_dir.join("com/example/Stale.java").exists());
+        assert!(keep_dir.join("com/example/First.java").exists());
+
+        let clean_dir = root.join("clean");
+        fs::create_dir_all(clean_dir.join("old/pkg")).unwrap();
+        fs::write(clean_dir.join("old/pkg/Stale.java"), "class Stale {}").unwrap();
+        let mut clean_config = Config::default_with_workdir(root.clone());
+        clean_config.plugins.config.insert(
+            NAME.into(),
+            "{ output = 'clean', package = 'com.example', override_output_folder = true }"
+                .parse::<ConfigValue>()
+                .unwrap(),
+        );
+        for (module, class_name) in [("first", "First"), ("second", "Second")] {
+            let scope = make_scope(module);
+            let mut generator = configured_generator(&clean_config);
+            generator.on_before_module(&scope);
+            generator.files.push((
+                class_name.into(),
+                format!("public class {class_name} {{}}\n"),
+            ));
+            generator.on_after_module(&scope);
+        }
+        assert!(!clean_dir.join("old").exists());
+        assert!(clean_dir.join("com/example/First.java").exists());
+        assert!(clean_dir.join("com/example/Second.java").exists());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

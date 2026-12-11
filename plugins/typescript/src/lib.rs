@@ -13,7 +13,7 @@ use xenomorph_common::semantic::{
     OwnedType, ScopeInfo, TypeHierarchy, XenoAnnotation, XenoParent, XenoType as SemanticType,
     KEY_TRAIT, USETYPE,
 };
-use xenomorph_common::utils::{extract_documentation, relative_module_path};
+use xenomorph_common::utils::{extract_documentation, prepare_output_folder, relative_module_path};
 use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
 
 // ── Plugin registration ─────────────────────────────────────────────
@@ -60,6 +60,11 @@ fn provide_config_schema() -> &'static str {
             "output": {
                 "type": "string",
                 "description": "Output directory for generated .ts files, relative to the workspace root. If omitted, files are written next to their .xen sources."
+            },
+            "override_output_folder": {
+                "type": "boolean",
+                "description": "Delete and recreate the configured output directory before writing generated files.",
+                "default": false
             }
         },
         "additionalProperties": false
@@ -67,6 +72,10 @@ fn provide_config_schema() -> &'static str {
 }
 
 fn create_generator(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
+    Box::new(configured_generator(config))
+}
+
+fn configured_generator(config: &Config) -> TsGenerator {
     let mut generator = TsGenerator::new();
     generator.workdir = config.workdir.clone();
     let plugin_configs = &config.plugins.config;
@@ -74,8 +83,13 @@ fn create_generator(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
         if let Some(ConfigValue::String(output)) = ts_config.get("output") {
             generator.output_dir = Some(PathBuf::from(output));
         }
+        if let Some(ConfigValue::Boolean(override_output_folder)) =
+            ts_config.get("override_output_folder")
+        {
+            generator.override_output_folder = *override_output_folder;
+        }
     }
-    Box::new(generator)
+    generator
 }
 
 xenomorph_common::export_plugin!(PLUGIN);
@@ -91,6 +105,7 @@ struct TsGenerator {
     /// Output directory override from `[plugins.typescript].output`.
     /// If None, writes .ts files next to the .xen source files.
     output_dir: Option<PathBuf>,
+    override_output_folder: bool,
     /// Imported types keyed by module path, for generating destructured imports.
     imported_types: HashMap<String, Vec<String>>,
     import_selections: HashMap<String, Vec<String>>,
@@ -110,6 +125,7 @@ impl TsGenerator {
             out: String::new(),
             abs_path: PathBuf::new(),
             module_path: String::new(),
+            override_output_folder: false,
             output_dir: None,
             imported_types: HashMap::new(),
             import_selections: HashMap::new(),
@@ -284,13 +300,21 @@ impl<'src> AnalyzerListener<'src> for TsGenerator {
     fn on_after_module(&mut self, scope: &ScopeInfo) {
         let out_path = match &self.output_dir {
             Some(dir) => {
+                let target_root =
+                    match prepare_output_folder(&self.workdir, dir, self.override_output_folder) {
+                        Ok(path) => path,
+                        Err(error) => {
+                            eprintln!("✗ {} — {error}", scope.module_path);
+                            return;
+                        }
+                    };
                 let filename = format!(
                     "{}.ts",
                     scope
                         .module_path
                         .replace('/', std::path::MAIN_SEPARATOR_STR)
                 );
-                let path = self.workdir.join(dir).join(filename);
+                let path = target_root.join(filename);
                 if let Some(parent) = path.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
@@ -1798,5 +1822,72 @@ const missingPresent: Present = undefined;
             ts_import_specifier("main", "shared/address"),
             "./shared/address"
         );
+    }
+
+    #[test]
+    fn override_output_folder_clears_existing_target_once_when_enabled() {
+        let schema: serde_json::Value = serde_json::from_str(provide_config_schema()).unwrap();
+        assert_eq!(
+            schema["properties"]["override_output_folder"]["type"],
+            "boolean"
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "xenomorph-ts-override-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let make_scope = |module_path: &str| ScopeInfo {
+            module_path: module_path.into(),
+            abs_path: root.join(format!("{module_path}.xen")),
+            own_types: Vec::new(),
+            imported_types: HashMap::new(),
+            import_selections: HashMap::new(),
+            builtin_types: std::collections::HashSet::new(),
+            known_annotations: std::collections::HashSet::new(),
+            type_hierarchy: TypeHierarchy::default(),
+            annotations: HashMap::new(),
+        };
+
+        let keep_dir = root.join("keep");
+        fs::create_dir_all(&keep_dir).unwrap();
+        fs::write(keep_dir.join("stale.ts"), "stale").unwrap();
+        let mut keep_config = Config::default_with_workdir(root.clone());
+        keep_config.plugins.config.insert(
+            NAME.into(),
+            "{ output = 'keep' }".parse::<ConfigValue>().unwrap(),
+        );
+        let mut generator = configured_generator(&keep_config);
+        generator.on_before_module(&make_scope("first"));
+        generator.on_after_module(&make_scope("first"));
+        assert!(keep_dir.join("stale.ts").exists());
+        assert!(keep_dir.join("first.ts").exists());
+
+        let clean_dir = root.join("clean");
+        fs::create_dir_all(clean_dir.join("nested")).unwrap();
+        fs::write(clean_dir.join("stale.ts"), "stale").unwrap();
+        fs::write(clean_dir.join("nested/old.ts"), "old").unwrap();
+        let mut clean_config = Config::default_with_workdir(root.clone());
+        clean_config.plugins.config.insert(
+            NAME.into(),
+            "{ output = 'clean', override_output_folder = true }"
+                .parse::<ConfigValue>()
+                .unwrap(),
+        );
+        for module in ["first", "second"] {
+            let scope = make_scope(module);
+            let mut generator = configured_generator(&clean_config);
+            generator.on_before_module(&scope);
+            generator.on_after_module(&scope);
+        }
+        assert!(!clean_dir.join("stale.ts").exists());
+        assert!(!clean_dir.join("nested").exists());
+        assert!(clean_dir.join("first.ts").exists());
+        assert!(clean_dir.join("second.ts").exists());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

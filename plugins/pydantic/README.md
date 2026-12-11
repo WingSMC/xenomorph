@@ -21,12 +21,13 @@ package = "models"
 extra = "forbid"
 ```
 
-| Setting     | Type   | Purpose                                                                                                                                                                                                                       |
-| ----------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `output`    | string | Target directory for generated `.py` files. Relative paths start at the workspace root. Module subdirectories are created below this directory. If omitted, output is written next to each source module.                     |
-| `package`   | string | Dotted Python package that contains `output`, such as `app.models`. If set, cross-module imports are absolute (`from app.models.shared.ids import UserId`). If omitted, they are relative (`from .shared.ids import UserId`). |
-| `extra`     | string | Default `extra` behaviour of every generated model: `"allow"`, `"ignore"`, or `"forbid"`. `@pydantic::extra` overrides it per model. If omitted, Pydantic's default (`"ignore"`) applies.                                     |
-| `file_type` | table  | Uploaded-file mapping with required `module` and `name` strings. Required only when generated value types use `file`.                                                                                                         |
+| Setting                  | Type    | Purpose                                                                                                                                                                                                                       |
+| ------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `output`                 | string  | Target directory for generated `.py` files. Relative paths start at the workspace root. Module subdirectories are created below this directory. If omitted, output is written next to each source module.                     |
+| `override_output_folder` | boolean | Delete and recreate `output` before writing generated files. Defaults to `false`.                                                                                                                                             |
+| `package`                | string  | Dotted Python package that contains `output`, such as `app.models`. If set, cross-module imports are absolute (`from app.models.shared.ids import UserId`). If omitted, they are relative (`from .shared.ids import UserId`). |
+| `extra`                  | string  | Default `extra` behaviour of every generated model: `"allow"`, `"ignore"`, or `"forbid"`. `@pydantic::extra` overrides it per model. If omitted, Pydantic's default (`"ignore"`) applies.                                     |
+| `file_type`              | table   | Uploaded-file mapping with required `module` and `name` strings. Required only when generated value types use `file`.                                                                                                         |
 
 ### Uploaded files
 

@@ -25,7 +25,7 @@ use xenomorph_common::semantic::{
     XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam, ANY_TARGET_PARAM,
     LITERAL_VALUE_PARAM, STRING_LITERAL, STRING_VALUE_PARAM, STRUCT, USETYPE,
 };
-use xenomorph_common::utils::extract_documentation;
+use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
 use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
 
 // ── Plugin registration ─────────────────────────────────────────────
@@ -209,6 +209,11 @@ fn provide_config_schema() -> &'static str {
                 "type": "string",
                 "description": "Output directory for generated .py files, relative to the workspace root. If omitted, files are written next to their .xen sources."
             },
+            "override_output_folder": {
+                "type": "boolean",
+                "description": "Delete and recreate the configured output directory before writing generated files.",
+                "default": false
+            },
             "package": {
                 "type": "string",
                 "description": "Dotted Python package that contains the generated modules. When set, cross-module imports are absolute (`from <package>.models import User`); otherwise they are relative (`from .models import User`)."
@@ -285,6 +290,11 @@ fn configured_generator(config: &Config) -> PydanticGenerator {
     if let Some(ConfigValue::Table(table)) = config.plugins.config.get(NAME) {
         if let Some(ConfigValue::String(output)) = table.get("output") {
             generator.output_dir = Some(PathBuf::from(output));
+        }
+        if let Some(ConfigValue::Boolean(override_output_folder)) =
+            table.get("override_output_folder")
+        {
+            generator.override_output_folder = *override_output_folder;
         }
         if let Some(ConfigValue::String(package)) = table.get("package") {
             generator.package = Some(package.trim_matches('.').to_string());
@@ -1031,6 +1041,7 @@ struct PydanticGenerator {
     source: String,
     workdir: PathBuf,
     output_dir: Option<PathBuf>,
+    override_output_folder: bool,
     package: Option<String>,
     default_extra: Option<String>,
     file_type: Result<(String, String), String>,
@@ -1056,6 +1067,7 @@ impl PydanticGenerator {
         Self {
             source: String::new(),
             workdir: PathBuf::new(),
+            override_output_folder: false,
             output_dir: None,
             package: None,
             default_extra: None,
@@ -2303,13 +2315,24 @@ impl<'src> AnalyzerListener<'src> for PydanticGenerator {
     fn on_after_module(&mut self, scope: &ScopeInfo) {
         let out_path = match &self.output_dir {
             Some(directory) => {
+                let target_root = match prepare_output_folder(
+                    &self.workdir,
+                    directory,
+                    self.override_output_folder,
+                ) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("✗ {} — {error}", scope.module_path);
+                        return;
+                    }
+                };
                 let filename = format!(
                     "{}.py",
                     scope
                         .module_path
                         .replace('/', std::path::MAIN_SEPARATOR_STR)
                 );
-                let path = self.workdir.join(directory).join(filename);
+                let path = target_root.join(filename);
                 if let Some(parent) = path.parent() {
                     let _ = fs::create_dir_all(parent);
                 }

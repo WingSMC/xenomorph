@@ -192,3 +192,79 @@ fn file_type_requires_config_and_blocks_output_without_it() {
     }
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+#[ignore = "Build workspace cdylibs first: cargo build --workspace"]
+fn override_output_folder_controls_target_cleanup_across_plugins() {
+    let directory = std::env::temp_dir().join(format!(
+        "xenomorph-override-output-cli-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    fs::create_dir(&directory).unwrap();
+    let libraries = Path::new(env!("CARGO_BIN_EXE_xeno")).parent().unwrap();
+    let config_path = directory.join("xenomorph.toml");
+
+    fs::write(
+        directory.join("shared.xen"),
+        "pub type Shared = { id: string };\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.join("index.xen"),
+        "import shared::Shared;\npub type Root = { item: Shared };\n",
+    )
+    .unwrap();
+
+    for override_output in [false, true] {
+        for dir_name in ["out_ts", "out_json", "out_py", "out_java"] {
+            let stale_dir = directory.join(dir_name).join("stale_dir");
+            fs::create_dir_all(&stale_dir).unwrap();
+            fs::write(stale_dir.join("stale.txt"), "stale").unwrap();
+        }
+
+        let config = format!(
+            "[parser]\nentry = 'index'\n[plugins]\npath = {}\nplugins = ['xenomorph_typescript', 'xenomorph_json_schema', 'xenomorph_pydantic', 'xenomorph_java']\n\
+             [plugins.typescript]\noutput = 'out_ts'\noverride_output_folder = {override_output}\n\
+             [plugins.json_schema]\noutput = 'out_json'\noverride_output_folder = {override_output}\n\
+             [plugins.pydantic]\noutput = 'out_py'\noverride_output_folder = {override_output}\n\
+             [plugins.java]\noutput = 'out_java'\npackage = 'com.example'\noverride_output_folder = {override_output}\n",
+            serde_json::to_string(libraries.to_str().unwrap()).unwrap(),
+        );
+        fs::write(&config_path, config).unwrap();
+
+        let output = Command::new(env!("CARGO_BIN_EXE_xeno"))
+            .arg("generate")
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        assert!(directory.join("out_ts/index.ts").exists());
+        assert!(directory.join("out_ts/shared.ts").exists());
+        assert!(directory.join("out_json/index.schema.json").exists());
+        assert!(directory.join("out_json/shared.schema.json").exists());
+        assert!(directory.join("out_py/index.py").exists());
+        assert!(directory.join("out_py/shared.py").exists());
+        assert!(directory.join("out_java/com/example/Root.java").exists());
+        assert!(directory.join("out_java/com/example/Shared.java").exists());
+
+        for dir_name in ["out_ts", "out_json", "out_py", "out_java"] {
+            assert_eq!(
+                directory.join(dir_name).join("stale_dir/stale.txt").exists(),
+                !override_output,
+                "unexpected stale file state for {dir_name} when override_output_folder = {override_output}"
+            );
+        }
+    }
+
+    fs::remove_dir_all(directory).unwrap();
+}
