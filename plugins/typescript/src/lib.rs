@@ -40,6 +40,7 @@ use xenomorph_common::semantic::{
     XenoParam,
     XenoParent,
     XenoType as SemanticType,
+    ANY_TARGET_PARAM,
     ENUM,
     KEY_TRAIT,
     STRING_VALUE_PARAM,
@@ -55,6 +56,8 @@ use xenomorph_common::{
     XenoDiagSeverity,
     XenoDiagnostic,
 };
+
+mod zod;
 
 // ── Plugin registration ─────────────────────────────────────────────
 
@@ -113,11 +116,21 @@ static ENUM_VALUE: XenoAnnotation = XenoAnnotation {
     variadic: false,
 };
 
+static ZOD: XenoAnnotation = XenoAnnotation {
+    name: "zod",
+    documentation: Some(
+        "Generates an exported Zod schema `<Type>ZodSchema` for this declaration, plus module-private schemas for the types it references.",
+    ),
+    kind: XenoAnnotationKind::Meta,
+    params: &[&ANY_TARGET_PARAM],
+    variadic: false,
+};
+
 const DEFAULT_ENUM_DISCRIMINANT: &str = "kind";
 const DEFAULT_ENUM_VALUE: &str = "value";
 
 fn provide_annotations() -> &'static [&'static XenoAnnotation] {
-    static ANNOTATIONS: &[&XenoAnnotation] = &[&USETYPE, &ENUM_DISCRIMINANT, &ENUM_VALUE];
+    static ANNOTATIONS: &[&XenoAnnotation] = &[&USETYPE, &ENUM_DISCRIMINANT, &ENUM_VALUE, &ZOD];
     ANNOTATIONS
 }
 
@@ -290,10 +303,21 @@ impl<'src> AnalyzerListener<'src> for TsGenerator {
     fn on_before_ast(
         &mut self,
         ast: &[Declaration],
-        _errors: &mut Vec<xenomorph_common::XenoDiagnostic>,
+        errors: &mut Vec<xenomorph_common::XenoDiagnostic>,
     ) {
+        let zod = zod::generate(
+            ast,
+            &self.source,
+            &self.module_path,
+            &self.type_hierarchy,
+            &self.imported_types,
+            errors,
+        );
         // Re-exports use `export ... from`, so only names local declarations reference need an import.
-        let used = referenced_type_names(ast, &self.source);
+        let mut used = referenced_type_names(ast, &self.source);
+        if let Some(zod) = &zod {
+            used.extend(zod.type_names.iter().map(String::as_str));
+        }
         let mut imports: Vec<_> = self.imported_types.iter().collect();
         imports.sort_by_key(|(left, _)| *left);
         for (import_path, names) in imports {
@@ -309,6 +333,9 @@ impl<'src> AnalyzerListener<'src> for TsGenerator {
                     ts_import_specifier(&self.module_path, import_path)
                 ));
             }
+        }
+        if let Some(zod) = &zod {
+            self.out.push_str(&zod.imports);
         }
 
         // Generate type declarations
@@ -391,6 +418,9 @@ impl<'src> AnalyzerListener<'src> for TsGenerator {
                     },
                 );
             }
+        }
+        if let Some(zod) = zod {
+            self.out.push_str(&zod.body);
         }
     }
 
