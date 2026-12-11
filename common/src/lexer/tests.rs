@@ -1,7 +1,10 @@
 #[cfg(test)]
 #[allow(clippy::module_inception)]
 mod tests {
-    use crate::lexer::{Lexer, TokenVariant};
+    use crate::lexer::{
+        Lexer,
+        TokenVariant,
+    };
     use crate::test_strings::lexer as source;
 
     fn tok(src: &str) -> Vec<(TokenVariant, &str)> {

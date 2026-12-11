@@ -1,18 +1,25 @@
-use crate::{
-    config::Config,
-    semantic::{AnalyzerListener, XenoAnnotation, XenoType},
+use crate::config::Config;
+use crate::semantic::{
+    AnalyzerListener,
+    XenoAnnotation,
+    XenoType,
 };
 mod metadata;
 pub mod protocol;
 pub mod sdk;
 pub mod syntax;
 use libloading::Library;
-use std::{
-    path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering,
+};
+use std::sync::{
+    Arc,
+    Mutex,
 };
 pub use xenomorph_plugin_api as abi;
 

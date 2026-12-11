@@ -2,7 +2,8 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
-use xenomorph_common::module::{types::ModuleDiagnostic, XenoRegistry};
+use xenomorph_common::module::types::ModuleDiagnostic;
+use xenomorph_common::module::XenoRegistry;
 use xenomorph_common::XenoDiagSeverity;
 
 pub(crate) fn path_for_output(path: &Path) -> String {

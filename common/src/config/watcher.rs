@@ -1,8 +1,23 @@
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    Event,
+    EventKind,
+    RecommendedWatcher,
+    RecursiveMode,
+    Watcher,
+};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread::{self, JoinHandle};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::sync::mpsc::{
+    self,
+    RecvTimeoutError,
+};
+use std::thread::{
+    self,
+    JoinHandle,
+};
 use std::time::Duration;
 
 use super::Config;
@@ -193,15 +208,26 @@ fn paths_match(left: &Path, right: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{event_targets_config, WorkspaceConfigWatcher};
+    use super::{
+        event_targets_config,
+        WorkspaceConfigWatcher,
+    };
+    use notify::event::{
+        AccessKind,
+        ModifyKind,
+    };
     use notify::{
-        event::{AccessKind, ModifyKind},
-        Event, EventKind,
+        Event,
+        EventKind,
     };
     use std::fs;
     use std::path::Path;
     use std::sync::mpsc;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{
+        Duration,
+        SystemTime,
+        UNIX_EPOCH,
+    };
 
     #[test]
     fn targets_only_changes_to_the_selected_config() {

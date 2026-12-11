@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use crate::{
-    lexer::{Lexer, TokenVariant},
-    semantic::*,
+use crate::lexer::{
+    Lexer,
+    TokenVariant,
 };
+use crate::semantic::*;
 
 pub(super) fn validate_namespace(namespace: &str) -> Result<(), String> {
     let tokens = Lexer::tokenize(namespace)

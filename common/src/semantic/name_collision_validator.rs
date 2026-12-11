@@ -1,8 +1,21 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashSet,
+};
 
+use crate::parser::{
+    Annotation,
+    Declaration,
+    Expr,
+    KeyValExpr,
+    Type,
+    XenoType,
+};
 use crate::{
-    parser::{Annotation, Declaration, Expr, KeyValExpr, Type, XenoType},
-    TokenData, XenoDiagSeverity, XenoDiagnostic,
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
 };
 
 /// Reports names that would make type or declaration-local lookup ambiguous.

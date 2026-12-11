@@ -1,7 +1,16 @@
+use crate::lexer::{
+    Token,
+    TokenVariant,
+    XenoTokens,
+};
+use crate::parser::{
+    Declaration,
+    DeclarationMethods,
+};
 use crate::{
-    lexer::{Token, TokenVariant, XenoTokens},
-    parser::{Declaration, DeclarationMethods},
-    TokenData, XenoDiagSeverity, XenoDiagnostic,
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
 };
 
 #[derive(Clone, Debug)]

@@ -2,8 +2,12 @@ use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 use std::str::FromStr;
 
+use crate::parser::Parser;
+use crate::utils::extract_documentation;
 use crate::{
-    parser::Parser, utils::extract_documentation, TokenData, XenoDiagSeverity, XenoDiagnostic,
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
 };
 
 pub use xenomorph_plugin_api::syntax::*;

@@ -1,12 +1,28 @@
 use std::collections::HashMap;
 
+use crate::parser::{
+    Declaration,
+    Expr,
+    Literal,
+    SimpleType,
+    Type,
+    XenoType as AstType,
+};
+use crate::semantic::{
+    simple_to_owned_type,
+    type_to_owned_type,
+    AnalyzerListener,
+    OwnedAnnotation,
+    OwnedConstraint,
+    OwnedTrait,
+    OwnedTraitKind,
+    OwnedType,
+    ScopeInfo,
+    XenoAnnotationKind,
+};
 use crate::{
-    parser::{Declaration, Expr, Literal, SimpleType, Type, XenoType as AstType},
-    semantic::{
-        simple_to_owned_type, type_to_owned_type, AnalyzerListener, OwnedAnnotation,
-        OwnedConstraint, OwnedTrait, OwnedTraitKind, OwnedType, ScopeInfo, XenoAnnotationKind,
-    },
-    TokenData, XenoDiagnostic,
+    TokenData,
+    XenoDiagnostic,
 };
 
 pub struct AnnotationValidator<'context> {
@@ -550,13 +566,24 @@ impl<'src, 'context> AnalyzerListener<'src> for AnnotationValidator<'context> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, path::PathBuf};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
 
     use num_bigint::BigInt;
 
     use super::*;
-    use crate::parser::{Annotation, IntLiteral, IntegerRepresentation, IntegerSize};
-    use crate::semantic::{TypeDeclarationInfo, TypeHierarchy, BUILTIN_ANNOTATIONS, BUILTIN_TYPES};
+    use crate::parser::{
+        Annotation,
+        IntLiteral,
+        IntegerRepresentation,
+        IntegerSize,
+    };
+    use crate::semantic::{
+        TypeDeclarationInfo,
+        TypeHierarchy,
+        BUILTIN_ANNOTATIONS,
+        BUILTIN_TYPES,
+    };
 
     fn scope(ast: &[Declaration], source: &str) -> ScopeInfo {
         let own_types = ast
@@ -619,7 +646,8 @@ mod tests {
     }
 
     fn validate_source(source: &str) -> Vec<XenoDiagnostic> {
-        use crate::{lexer::Lexer, parser::Parser};
+        use crate::lexer::Lexer;
+        use crate::parser::Parser;
 
         let tokens = Lexer::tokenize(source).unwrap();
         let (ast, diagnostics) = Parser::parse(&tokens, source);

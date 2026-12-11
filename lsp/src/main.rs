@@ -1,34 +1,59 @@
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex, RwLock};
+use std::collections::{
+    HashMap,
+    HashSet,
+    VecDeque,
+};
+use std::sync::{
+    Arc,
+    Mutex,
+    RwLock,
+};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
-use tower_lsp::{Client, LanguageServer, LspService, Server};
-use xenomorph_common::{
-    config::WorkspaceConfigWatcher,
-    formatter::{
-        format_xenomorph, format_xenomorph_range, format_xenomorph_range_with_syntax,
-        format_xenomorph_with_syntax,
-    },
-    lexer::{Token, TokenVariant},
-    module::{
-        types::{DeclarationInfo, ModuleDiagnostic},
-        XenoRegistry,
-    },
-    parser::Declaration,
-    semantic::{
-        collect_source_type_occurrences, collect_static_type_references, collect_type_references,
-        OwnedAnnotation, OwnedConstraint, OwnedSemanticType, OwnedTrait, OwnedTraitKind, OwnedType,
-        TypeHierarchy,
-    },
-    TokenData,
+use tower_lsp::{
+    Client,
+    LanguageServer,
+    LspService,
+    Server,
 };
+use xenomorph_common::config::WorkspaceConfigWatcher;
+use xenomorph_common::formatter::{
+    format_xenomorph,
+    format_xenomorph_range,
+    format_xenomorph_range_with_syntax,
+    format_xenomorph_with_syntax,
+};
+use xenomorph_common::lexer::{
+    Token,
+    TokenVariant,
+};
+use xenomorph_common::module::types::{
+    DeclarationInfo,
+    ModuleDiagnostic,
+};
+use xenomorph_common::module::XenoRegistry;
+use xenomorph_common::parser::Declaration;
+use xenomorph_common::semantic::{
+    collect_source_type_occurrences,
+    collect_static_type_references,
+    collect_type_references,
+    OwnedAnnotation,
+    OwnedConstraint,
+    OwnedSemanticType,
+    OwnedTrait,
+    OwnedTraitKind,
+    OwnedType,
+    TypeHierarchy,
+};
+use xenomorph_common::TokenData;
 
 mod completions;
 mod hover;
 mod semantic_tokens;
 
 use completions::{
-    create_completion_item, create_owned_annotation_completion_item,
+    create_completion_item,
+    create_owned_annotation_completion_item,
     create_owned_type_completion_item,
 };
 

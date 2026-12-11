@@ -7,16 +7,31 @@ mod type_graph;
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{
+    Parser,
+    Subcommand,
+};
 use config::run_config;
 use format::run_format;
 use graph::run_graph;
-use init::{run_graft, run_init};
+use init::{
+    run_graft,
+    run_init,
+};
 use inspector::run_inspector;
 use type_graph::run_type_graph;
-use xenomorph_common::config::{write_rc_schema, Config, LogLevel, RC_SCHEMA_RELATIVE_PATH};
-use xenomorph_common::module::{types::ModuleDiagnostic, XenoRegistry};
-use xenomorph_common::plugins::{load_plugins, PluginMode};
+use xenomorph_common::config::{
+    write_rc_schema,
+    Config,
+    LogLevel,
+    RC_SCHEMA_RELATIVE_PATH,
+};
+use xenomorph_common::module::types::ModuleDiagnostic;
+use xenomorph_common::module::XenoRegistry;
+use xenomorph_common::plugins::{
+    load_plugins,
+    PluginMode,
+};
 use xenomorph_common::XenoDiagSeverity;
 
 /// Parse Xenomorph workspaces and run developer tools.

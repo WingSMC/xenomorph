@@ -1,21 +1,58 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::str::FromStr;
 
-use serde_json::{json, Map, Value};
-use xenomorph_common::config::{Config, ConfigValue};
+use serde_json::{
+    json,
+    Map,
+    Value,
+};
+use xenomorph_common::config::{
+    Config,
+    ConfigValue,
+};
 use xenomorph_common::parser::{
-    Annotation, Declaration, Expr, KeyValExpr, Literal, SetType, SimpleType, Type, XenoType,
+    Annotation,
+    Declaration,
+    Expr,
+    KeyValExpr,
+    Literal,
+    SetType,
+    SimpleType,
+    Type,
+    XenoType,
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
-    is_type_utility, literal_to_owned, simple_to_owned_type, unsupported_target_type_diagnostic,
-    use_type_override, AnalyzerListener, OwnedLiteral, OwnedType, ScopeInfo, TypeHierarchy,
-    XenoAnnotation, USETYPE,
+    is_type_utility,
+    literal_to_owned,
+    simple_to_owned_type,
+    unsupported_target_type_diagnostic,
+    use_type_override,
+    AnalyzerListener,
+    OwnedLiteral,
+    OwnedType,
+    ScopeInfo,
+    TypeHierarchy,
+    XenoAnnotation,
+    USETYPE,
 };
-use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
-use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
+use xenomorph_common::utils::{
+    extract_documentation,
+    prepare_output_folder,
+};
+use xenomorph_common::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
 
 // ── Plugin registration ─────────────────────────────────────────────
 
@@ -1244,11 +1281,14 @@ fn escape_json_pointer_token(token: &str) -> String {
 mod tests {
     use super::*;
     const FIXTURE_SOURCE: &str = "displayName string /** Name shown to users. */ Active 1 /** The active state. */ u64 symbol match /^[A-Z]+$/";
-    use xenomorph_common::{
-        lexer::Lexer,
-        parser::{IntLiteral, IntegerRepresentation, IntegerSize, Parser},
-        XenoDiagSeverity,
+    use xenomorph_common::lexer::Lexer;
+    use xenomorph_common::parser::{
+        IntLiteral,
+        IntegerRepresentation,
+        IntegerSize,
+        Parser,
     };
+    use xenomorph_common::XenoDiagSeverity;
 
     fn fixture_generator() -> JsonSchemaGenerator {
         let mut generator = JsonSchemaGenerator::new();

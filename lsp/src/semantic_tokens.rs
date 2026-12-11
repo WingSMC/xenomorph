@@ -1,13 +1,28 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
 use tower_lsp::lsp_types::{
-    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokensLegend,
+    SemanticToken,
+    SemanticTokenModifier,
+    SemanticTokenType,
+    SemanticTokensLegend,
 };
-use xenomorph_common::{
-    lexer::{Token, TokenVariant},
-    parser::{Annotation, Declaration, Expr, Literal, SimpleType, Type, XenoType},
-    TokenData,
+use xenomorph_common::lexer::{
+    Token,
+    TokenVariant,
 };
+use xenomorph_common::parser::{
+    Annotation,
+    Declaration,
+    Expr,
+    Literal,
+    SimpleType,
+    Type,
+    XenoType,
+};
+use xenomorph_common::TokenData;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -411,7 +426,8 @@ fn encode_relative(tokens: Vec<AbsoluteToken>) -> Vec<SemanticToken> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xenomorph_common::{lexer::Lexer, parser::Parser};
+    use xenomorph_common::lexer::Lexer;
+    use xenomorph_common::parser::Parser;
 
     fn classified(source: &str) -> Vec<(String, TokenStyle)> {
         let tokens = Lexer::tokenize(source).expect("semantic-token fixture should lex");

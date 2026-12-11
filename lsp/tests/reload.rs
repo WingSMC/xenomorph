@@ -1,11 +1,33 @@
-use serde_json::{json, Value};
-use std::{
-    fs,
-    io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{self, Receiver},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+use serde_json::{
+    json,
+    Value,
+};
+use std::fs;
+use std::io::{
+    BufRead,
+    BufReader,
+    Read,
+    Write,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::process::{
+    Child,
+    ChildStdin,
+    Command,
+    Stdio,
+};
+use std::sync::mpsc::{
+    self,
+    Receiver,
+};
+use std::time::{
+    Duration,
+    Instant,
+    SystemTime,
+    UNIX_EPOCH,
 };
 
 struct Server {
@@ -291,7 +313,10 @@ fn formatting_disconnected_documents_uses_the_current_complete_buffer() {
 
 #[test]
 fn range_formatting_preserves_surrounding_text_in_connected_and_standalone_buffers() {
-    use tower_lsp::lsp_types::{TextEdit, Url};
+    use tower_lsp::lsp_types::{
+        TextEdit,
+        Url,
+    };
     use xenomorph_common::SourceDocument;
 
     let directory = std::env::temp_dir().join(format!(

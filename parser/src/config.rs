@@ -1,4 +1,7 @@
-use std::io::{self, Write};
+use std::io::{
+    self,
+    Write,
+};
 
 use xenomorph_common::config::inspect_merged_config;
 

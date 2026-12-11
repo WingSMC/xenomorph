@@ -1,7 +1,19 @@
+use crate::parser::{
+    Declaration,
+    Expr,
+    SetType,
+    SimpleType,
+};
+use crate::semantic::{
+    literal_to_owned,
+    simple_to_owned_type,
+    AnalyzerListener,
+    OwnedType,
+    ScopeInfo,
+};
 use crate::{
-    parser::{Declaration, Expr, SetType, SimpleType},
-    semantic::{literal_to_owned, simple_to_owned_type, AnalyzerListener, OwnedType, ScopeInfo},
-    TokenData, XenoDiagnostic,
+    TokenData,
+    XenoDiagnostic,
 };
 use std::collections::HashMap;
 
@@ -369,8 +381,17 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::parser::{IntLiteral, IntegerRepresentation, IntegerSize, Literal, SetType};
-    use crate::semantic::{TypeHierarchy, BUILTIN_TYPES};
+    use crate::parser::{
+        IntLiteral,
+        IntegerRepresentation,
+        IntegerSize,
+        Literal,
+        SetType,
+    };
+    use crate::semantic::{
+        TypeHierarchy,
+        BUILTIN_TYPES,
+    };
 
     fn scope() -> ScopeInfo {
         let mut type_hierarchy = TypeHierarchy::default();

@@ -1,10 +1,29 @@
 use serde::Serialize;
-use std::io::{self, Read};
-use xenomorph_common::lexer::{Lexer, Token, TokenVariant};
-use xenomorph_common::parser::{
-    Annotation, Declaration, Expr, FloatSize, IntegerSize, Literal, Parser, SimpleType, Type,
+use std::io::{
+    self,
+    Read,
 };
-use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
+use xenomorph_common::lexer::{
+    Lexer,
+    Token,
+    TokenVariant,
+};
+use xenomorph_common::parser::{
+    Annotation,
+    Declaration,
+    Expr,
+    FloatSize,
+    IntegerSize,
+    Literal,
+    Parser,
+    SimpleType,
+    Type,
+};
+use xenomorph_common::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
 
 #[derive(Clone, Copy, Debug, Serialize)]
 struct InspectPosition {

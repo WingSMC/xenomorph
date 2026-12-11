@@ -1,11 +1,18 @@
 use std::collections::HashMap;
 
-use xenomorph_common::{
-    module::types::DeclarationInfo,
-    parser::{Annotation, Declaration, Expr, SimpleType, Type},
-    semantic::{OwnedField, OwnedType},
-    TokenData,
+use xenomorph_common::module::types::DeclarationInfo;
+use xenomorph_common::parser::{
+    Annotation,
+    Declaration,
+    Expr,
+    SimpleType,
+    Type,
 };
+use xenomorph_common::semantic::{
+    OwnedField,
+    OwnedType,
+};
+use xenomorph_common::TokenData;
 
 /// A workspace declaration that hover can unfold, with its source annotations.
 pub struct Unfoldable {
@@ -576,7 +583,8 @@ fn format_expression(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xenomorph_common::{lexer::Lexer, parser::Parser};
+    use xenomorph_common::lexer::Lexer;
+    use xenomorph_common::parser::Parser;
 
     fn parse(source: &str) -> Vec<Declaration> {
         let tokens = Box::leak(Box::new(

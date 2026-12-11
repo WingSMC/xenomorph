@@ -1,8 +1,19 @@
 use std::collections::HashSet;
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::hash::{
+    DefaultHasher,
+    Hash,
+    Hasher,
+};
+use std::path::{
+    Component,
+    Path,
+    PathBuf,
+};
+use std::sync::{
+    Mutex,
+    OnceLock,
+};
 
 use crate::TokenData;
 

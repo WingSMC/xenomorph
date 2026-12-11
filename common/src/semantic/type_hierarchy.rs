@@ -1,18 +1,40 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 use std::fmt;
 use std::sync::Arc;
 
 use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::parser::{
-    integer_fits, parse_fixed_integer_representation, Annotation, Expr, FloatRepresentation,
-    FloatSize, IntegerRepresentation, IntegerSize, Literal, SimpleType, Type,
+    integer_fits,
+    parse_fixed_integer_representation,
+    Annotation,
+    Expr,
+    FloatRepresentation,
+    FloatSize,
+    IntegerRepresentation,
+    IntegerSize,
+    Literal,
+    SimpleType,
+    Type,
 };
 use crate::utils::extract_documentation;
 
-use super::{MetadataGraph, OwnedConstraint, OwnedTrait, OwnedTraitKind, XenoTrait, XenoType};
+use super::{
+    MetadataGraph,
+    OwnedConstraint,
+    OwnedTrait,
+    OwnedTraitKind,
+    XenoTrait,
+    XenoType,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenericParameterInfo {
@@ -3106,8 +3128,16 @@ fn substitute_owned_type(ty: &OwnedType, substitutions: &HashMap<&str, &OwnedTyp
 mod tests {
     use super::*;
     use crate::semantic::{
-        ANY, BUILTIN_TRAITS, BUILTIN_TYPES, ENUM, INTEGER_LITERAL, KEY_TRAIT, LITERAL_SUM, NUMERIC,
-        STRING_LITERAL_SUM, STRUCT,
+        ANY,
+        BUILTIN_TRAITS,
+        BUILTIN_TYPES,
+        ENUM,
+        INTEGER_LITERAL,
+        KEY_TRAIT,
+        LITERAL_SUM,
+        NUMERIC,
+        STRING_LITERAL_SUM,
+        STRUCT,
     };
 
     #[test]

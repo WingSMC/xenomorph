@@ -1,6 +1,10 @@
 use super::*;
-use xenomorph_common::semantic::{TypeDeclarationInfo, BUILTIN_TYPES};
-use xenomorph_common::{lexer::Lexer, parser::Parser};
+use xenomorph_common::lexer::Lexer;
+use xenomorph_common::parser::Parser;
+use xenomorph_common::semantic::{
+    TypeDeclarationInfo,
+    BUILTIN_TYPES,
+};
 
 fn generator_for(source: &str) -> (PydanticGenerator, Vec<Declaration>) {
     let tokens = Lexer::tokenize(source).unwrap();
@@ -70,7 +74,10 @@ fn assert_python(output: &str, assertions: &str) {
 
 fn assert_python_with_setup(output: &str, setup: &str, assertions: &str) {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::{
+        Command,
+        Stdio,
+    };
 
     let python = if cfg!(windows) { "py" } else { "python3" };
     let available = Command::new(python)

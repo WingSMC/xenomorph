@@ -1,6 +1,11 @@
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::{
+    fs,
+    io,
+};
 
 use xenomorph_common::config::Config;
 use xenomorph_common::formatter::format_xenomorph;
@@ -96,7 +101,10 @@ fn is_ignored_directory(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{
+        SystemTime,
+        UNIX_EPOCH,
+    };
 
     fn temporary_directory(name: &str) -> PathBuf {
         let suffix = SystemTime::now()

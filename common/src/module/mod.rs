@@ -1,20 +1,57 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashMap,
+    HashSet,
+    VecDeque,
+};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::sync::{
+    Arc,
+    Mutex,
+    RwLock,
+};
 
 pub(crate) mod bindings;
 pub mod types;
 pub(crate) use bindings::in_scope;
 
 use crate::config::Config;
-use crate::lexer::{Lexed, Lexer, Token, XenoTokens};
-use crate::module::types::{DeclarationInfo, ErrorPhase, ModuleDiagnostic, ModulePath};
-use crate::parser::{Declaration, Parsed, Parser, XenoAst};
-use crate::plugins::{load_plugins, LoadedPlugin, PluginMode};
+use crate::lexer::{
+    Lexed,
+    Lexer,
+    Token,
+    XenoTokens,
+};
+use crate::module::types::{
+    DeclarationInfo,
+    ErrorPhase,
+    ModuleDiagnostic,
+    ModulePath,
+};
+use crate::parser::{
+    Declaration,
+    Parsed,
+    Parser,
+    XenoAst,
+};
+use crate::plugins::{
+    load_plugins,
+    LoadedPlugin,
+    PluginMode,
+};
 use crate::semantic::{
-    Analyzer, MetadataGraph, NameCollisionValidator, TypeDeclarationInfo, BUILTIN_ANNOTATIONS,
-    BUILTIN_TRAITS, BUILTIN_TYPES,
+    Analyzer,
+    MetadataGraph,
+    NameCollisionValidator,
+    TypeDeclarationInfo,
+    BUILTIN_ANNOTATIONS,
+    BUILTIN_TRAITS,
+    BUILTIN_TYPES,
 };
 use crate::utils::calculate_hash;
 use crate::XenoDiagSeverity;
@@ -1485,20 +1522,33 @@ impl XenoRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-        path::PathBuf,
-        sync::Arc,
+    use std::collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
     };
+    use std::path::PathBuf;
+    use std::sync::Arc;
 
-    use super::{ErrorPhase, ModuleData, ModuleDiagnostic};
-    use crate::{
-        config::{Config, PluginConfigs},
-        module::XenoRegistry,
-        semantic::{Analyzer, MetadataGraph, NameCollisionValidator, BUILTIN_TYPES},
-        utils::calculate_hash,
-        XenoDiagSeverity,
+    use super::{
+        ErrorPhase,
+        ModuleData,
+        ModuleDiagnostic,
     };
+    use crate::config::{
+        Config,
+        PluginConfigs,
+    };
+    use crate::module::XenoRegistry;
+    use crate::semantic::{
+        Analyzer,
+        MetadataGraph,
+        NameCollisionValidator,
+        BUILTIN_TYPES,
+    };
+    use crate::utils::calculate_hash;
+    use crate::XenoDiagSeverity;
 
     fn summaries(cache: &HashMap<String, ModuleData>) -> HashMap<String, super::ModuleSummary> {
         cache

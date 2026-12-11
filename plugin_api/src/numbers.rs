@@ -1,6 +1,14 @@
 pub mod integer {
-    use num_bigint::{BigInt, Sign};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use num_bigint::{
+        BigInt,
+        Sign,
+    };
+    use serde::{
+        Deserialize,
+        Deserializer,
+        Serialize,
+        Serializer,
+    };
     pub fn serialize<S: Serializer>(value: &BigInt, serializer: S) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
             return serializer.serialize_str(&value.to_string());
@@ -41,7 +49,12 @@ pub mod integer {
 pub mod decimal {
     use bigdecimal::BigDecimal;
     use num_bigint::BigInt;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{
+        Deserialize,
+        Deserializer,
+        Serialize,
+        Serializer,
+    };
     #[derive(Serialize, Deserialize)]
     struct Parts {
         #[serde(with = "super::integer")]
@@ -71,7 +84,10 @@ mod tests {
     use super::*;
     use bigdecimal::BigDecimal;
     use num_bigint::BigInt;
-    use serde::{Deserialize, Serialize};
+    use serde::{
+        Deserialize,
+        Serialize,
+    };
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct Numbers {

@@ -1,8 +1,22 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{
+    BTreeSet,
+    HashSet,
+};
 
-use crate::config::{FormatterConfig, IndentKind, LineEnding};
-use crate::lexer::{Lexer, Token, TokenVariant};
-use crate::parser::{Declaration, Parser};
+use crate::config::{
+    FormatterConfig,
+    IndentKind,
+    LineEnding,
+};
+use crate::lexer::{
+    Lexer,
+    Token,
+    TokenVariant,
+};
+use crate::parser::{
+    Declaration,
+    Parser,
+};
 
 #[derive(Clone, Copy, Debug)]
 struct FormatToken {

@@ -1,7 +1,20 @@
 use crate::semantic::{
-    XenoConstraint, ANNOTATION, ANY, BOOL_LITERAL, EXPRESSION, HAS_LENGTH, IDENTIFIER,
-    INTEGER_LITERAL, LITERAL, NUMBER_LITERAL, NUMERIC, REGEX_LITERAL, STRING, STRING_LITERAL,
-    TYPE_REFERENCE, U64,
+    XenoConstraint,
+    ANNOTATION,
+    ANY,
+    BOOL_LITERAL,
+    EXPRESSION,
+    HAS_LENGTH,
+    IDENTIFIER,
+    INTEGER_LITERAL,
+    LITERAL,
+    NUMBER_LITERAL,
+    NUMERIC,
+    REGEX_LITERAL,
+    STRING,
+    STRING_LITERAL,
+    TYPE_REFERENCE,
+    U64,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

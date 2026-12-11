@@ -1,6 +1,7 @@
 // Per-edit LSP update cost: `cargo run --release -p xenomorph_common --example bench_edit -- <module>...`
 use std::time::Instant;
-use xenomorph_common::{config::Config, module::XenoRegistry};
+use xenomorph_common::config::Config;
+use xenomorph_common::module::XenoRegistry;
 
 fn main() {
     let workdir = std::env::current_dir().unwrap();

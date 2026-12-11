@@ -1,7 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
 use super::declaration_dependencies;
-use crate::{parser::Declaration, TokenData, XenoDiagSeverity, XenoDiagnostic, XenoDiagnosticTag};
+use crate::parser::Declaration;
+use crate::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+    XenoDiagnosticTag,
+};
 
 /// Local import usage and optional reachability from the configured entry exports.
 /// A public import is used by definition, even when no local declaration refers to it.
@@ -85,7 +94,8 @@ pub fn analyze_usage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{lexer::Lexer, parser::Parser};
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
 
     fn usage(source: &str, imported: &[&str], reachable: Option<&[&str]>) -> Vec<XenoDiagnostic> {
         let tokens = Lexer::tokenize(source).unwrap();

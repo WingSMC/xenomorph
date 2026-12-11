@@ -1,18 +1,31 @@
+use super::protocol::{
+    Diagnostic,
+    Initialization,
+    ModuleRequest,
+};
 use super::{
-    protocol::{Diagnostic, Initialization, ModuleRequest},
-    syntax, XenoPlugin,
+    syntax,
+    XenoPlugin,
 };
-use crate::{
-    config::Config,
-    semantic::{run_plugin_listener_with_mode, MetadataGraph},
+use crate::config::Config;
+use crate::semantic::{
+    run_plugin_listener_with_mode,
+    MetadataGraph,
 };
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    ffi::c_void,
-    panic::{catch_unwind, AssertUnwindSafe},
+use serde::{
+    Deserialize,
+    Serialize,
 };
-use xenomorph_plugin_api::{Buffer, Bytes};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::panic::{
+    catch_unwind,
+    AssertUnwindSafe,
+};
+use xenomorph_plugin_api::{
+    Buffer,
+    Bytes,
+};
 
 #[derive(Serialize, Deserialize)]
 pub struct Description {
@@ -335,7 +348,10 @@ macro_rules! export_plugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    };
 
     #[test]
     fn custom_matchers_are_loaded_once_per_instance() {

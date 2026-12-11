@@ -1,7 +1,16 @@
 use tower_lsp::lsp_types::{
-    CompletionItem, CompletionItemKind, Documentation, InsertTextFormat, MarkupContent, MarkupKind,
+    CompletionItem,
+    CompletionItemKind,
+    Documentation,
+    InsertTextFormat,
+    MarkupContent,
+    MarkupKind,
 };
-use xenomorph_common::semantic::{OwnedAnnotation, OwnedConstraint, OwnedSemanticType};
+use xenomorph_common::semantic::{
+    OwnedAnnotation,
+    OwnedConstraint,
+    OwnedSemanticType,
+};
 
 pub fn create_completion_item(
     label: &str,
@@ -108,8 +117,13 @@ pub fn create_owned_type_completion_item(t: &OwnedSemanticType) -> CompletionIte
 mod tests {
     use super::*;
     use xenomorph_common::semantic::{
-        MetadataGraph, XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam,
-        ANY_TARGET_PARAM, EXPRESSION,
+        MetadataGraph,
+        XenoAnnotation,
+        XenoAnnotationKind,
+        XenoConstraint,
+        XenoParam,
+        ANY_TARGET_PARAM,
+        EXPRESSION,
     };
 
     static FIRST: XenoParam = XenoParam {

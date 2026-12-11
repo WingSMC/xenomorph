@@ -1,7 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
-use super::{types::DeclarationInfo, ModuleSummary};
-use crate::{parser::Declaration, TokenData};
+use super::types::DeclarationInfo;
+use super::ModuleSummary;
+use crate::parser::Declaration;
+use crate::TokenData;
 
 #[derive(Clone, Default)]
 pub struct ImportBinding {

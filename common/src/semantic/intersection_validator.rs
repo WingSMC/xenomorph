@@ -1,9 +1,20 @@
 use std::collections::HashMap;
 
+use crate::parser::{
+    Declaration,
+    SimpleType,
+    Type,
+    XenoType,
+};
+use crate::semantic::{
+    simple_to_owned_type,
+    AnalyzerListener,
+    OwnedType,
+    ScopeInfo,
+};
 use crate::{
-    parser::{Declaration, SimpleType, Type, XenoType},
-    semantic::{simple_to_owned_type, AnalyzerListener, OwnedType, ScopeInfo},
-    XenoDiagSeverity, XenoDiagnostic,
+    XenoDiagSeverity,
+    XenoDiagnostic,
 };
 
 /// Rejects source intersections whose member domains are provably disjoint.
@@ -201,11 +212,15 @@ impl<'src, 'context> AnalyzerListener<'src> for IntersectionValidator<'context> 
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashSet, path::PathBuf};
+    use std::collections::HashSet;
+    use std::path::PathBuf;
 
     use super::*;
     use crate::parser::SimpleType;
-    use crate::semantic::{TypeHierarchy, BUILTIN_TYPES};
+    use crate::semantic::{
+        TypeHierarchy,
+        BUILTIN_TYPES,
+    };
     use crate::TokenData;
 
     fn scope() -> ScopeInfo {

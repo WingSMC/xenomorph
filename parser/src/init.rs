@@ -1,11 +1,28 @@
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, Write};
-use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
+use std::fs::{
+    self,
+    OpenOptions,
+};
+use std::io::{
+    self,
+    BufRead,
+    Write,
+};
+use std::path::{
+    Component,
+    Path,
+    PathBuf,
+};
+use std::process::{
+    Command,
+    Output,
+};
 
 use xenomorph_common::config::{
-    default_config_toml, graft_config_toml, RC_SCHEMA_RELATIVE_PATH, WORKSPACE_CONFIG_FILE,
+    default_config_toml,
+    graft_config_toml,
+    RC_SCHEMA_RELATIVE_PATH,
+    WORKSPACE_CONFIG_FILE,
 };
 
 const GITIGNORE_ENTRY: &str = ".xenomorph/";
@@ -518,7 +535,10 @@ fn exit_status_description(code: Option<i32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{
+        SystemTime,
+        UNIX_EPOCH,
+    };
 
     fn temporary_directory(name: &str) -> PathBuf {
         let suffix = SystemTime::now()

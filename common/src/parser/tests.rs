@@ -1,8 +1,18 @@
+use crate::lexer::Lexer;
+use crate::parser::{
+    Declaration,
+    Expr,
+    FloatSize,
+    IntegerSize,
+    Literal,
+    Parser,
+    SimpleType,
+    Type,
+};
+use crate::test_strings::parser as source;
 use crate::{
-    lexer::Lexer,
-    parser::{Declaration, Expr, FloatSize, IntegerSize, Literal, Parser, SimpleType, Type},
-    test_strings::parser as source,
-    XenoDiagSeverity, XenoDiagnostic,
+    XenoDiagSeverity,
+    XenoDiagnostic,
 };
 
 fn parse<'src>(

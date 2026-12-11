@@ -1,7 +1,17 @@
 use crate::parser::SimpleType;
-use crate::{TokenData, XenoDiagSeverity, XenoDiagnostic};
+use crate::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
 
-use super::{simple_to_owned_type, AnalyzerListener, OwnedType, ScopeInfo, TypeHierarchy};
+use super::{
+    simple_to_owned_type,
+    AnalyzerListener,
+    OwnedType,
+    ScopeInfo,
+    TypeHierarchy,
+};
 
 /// Creates a fatal diagnostic when a source type contains a static semantic
 /// type that has no native mapping for the target language.
@@ -173,7 +183,10 @@ fn first_unmapped_target_type_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic::{TypeDeclarationInfo, XenoType};
+    use crate::semantic::{
+        TypeDeclarationInfo,
+        XenoType,
+    };
 
     static UNMAPPED: XenoType = XenoType {
         name: "unmapped",

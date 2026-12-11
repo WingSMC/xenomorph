@@ -1,8 +1,9 @@
-use std::{
-    fs,
-    path::Path,
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::time::{
+    SystemTime,
+    UNIX_EPOCH,
 };
 
 #[test]

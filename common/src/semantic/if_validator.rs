@@ -1,7 +1,11 @@
+use crate::parser::{
+    Expr,
+    XenoType,
+};
+use crate::semantic::AnalyzerListener;
 use crate::{
-    parser::{Expr, XenoType},
-    semantic::AnalyzerListener,
-    TokenData, XenoDiagnostic,
+    TokenData,
+    XenoDiagnostic,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -100,13 +104,14 @@ impl<'src, 'context> AnalyzerListener<'src> for IfChainValidator<'context> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        lexer::Lexer,
-        parser::{Declaration, Parser},
-        semantic::AnalyzerListener,
-        test_strings::parser as source,
-        XenoDiagSeverity,
+    use crate::lexer::Lexer;
+    use crate::parser::{
+        Declaration,
+        Parser,
     };
+    use crate::semantic::AnalyzerListener;
+    use crate::test_strings::parser as source;
+    use crate::XenoDiagSeverity;
 
     use super::IfChainValidator;
 

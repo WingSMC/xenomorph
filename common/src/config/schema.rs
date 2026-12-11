@@ -1,8 +1,15 @@
-use serde_json::{json, Map, Value};
+use serde_json::{
+    json,
+    Map,
+    Value,
+};
 use std::fs;
 use std::path::Path;
 
-use super::{Config, DEFAULT_CONFIG_IS_ABSTRACT};
+use super::{
+    Config,
+    DEFAULT_CONFIG_IS_ABSTRACT,
+};
 use crate::plugins::LoadedPlugin;
 
 /// Default location (relative to the workspace root) where the generated
@@ -168,7 +175,11 @@ pub fn write_rc_schema(plugins: &[LoadedPlugin], out_path: &Path) -> std::io::Re
 
 #[cfg(test)]
 mod tests {
-    use super::{build_rc_schema, Config, DEFAULT_CONFIG_IS_ABSTRACT};
+    use super::{
+        build_rc_schema,
+        Config,
+        DEFAULT_CONFIG_IS_ABSTRACT,
+    };
     use serde_json::json;
 
     #[test]

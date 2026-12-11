@@ -1,14 +1,24 @@
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::sync::OnceLock;
-use std::{collections::HashMap, path::Path};
 
 use crate::XenoDiagSeverity;
 
 pub mod schema;
 pub mod watcher;
-pub use schema::{build_rc_schema, write_rc_schema, RC_SCHEMA_RELATIVE_PATH};
+pub use schema::{
+    build_rc_schema,
+    write_rc_schema,
+    RC_SCHEMA_RELATIVE_PATH,
+};
 pub use watcher::WorkspaceConfigWatcher;
 
 pub const WORKSPACE_CONFIG_FILE: &str = "xenomorph.toml";
@@ -515,14 +525,25 @@ fn init_config() -> Config {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_config_toml, find_workspace_config, graft_config_toml, inspect_merged_config,
-        Config, ConfigValue, FormatterConfig, IndentKind, LineEnding, LogLevel,
+        default_config_toml,
+        find_workspace_config,
+        graft_config_toml,
+        inspect_merged_config,
+        Config,
+        ConfigValue,
+        FormatterConfig,
+        IndentKind,
+        LineEnding,
+        LogLevel,
         WORKSPACE_CONFIG_FILE,
     };
     use crate::XenoDiagSeverity;
     use std::fs;
     use std::path::Path;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{
+        SystemTime,
+        UNIX_EPOCH,
+    };
 
     #[test]
     fn formatter_uses_stable_defaults() {

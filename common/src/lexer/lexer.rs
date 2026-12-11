@@ -1,7 +1,16 @@
-use std::{fmt, iter::Peekable, str::Chars};
+use std::fmt;
+use std::iter::Peekable;
+use std::str::Chars;
 
-use crate::lexer::{Token, TokenVariant, XenoTokens};
-use crate::{TokenData, XenoDiagnostic};
+use crate::lexer::{
+    Token,
+    TokenVariant,
+    XenoTokens,
+};
+use crate::{
+    TokenData,
+    XenoDiagnostic,
+};
 
 static NOT_RECOGNIZED: &str = "Token not recognized";
 static MALFORMED_REGEX: &str = "Malformed regex";

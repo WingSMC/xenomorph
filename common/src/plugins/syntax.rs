@@ -1,4 +1,5 @@
-use crate::{parser::*, TokenData};
+use crate::parser::*;
+use crate::TokenData;
 /// Validates source references before plugin listeners can resolve text.
 pub fn validate(source: &str, ast: &[Declaration]) -> Result<(), String> {
     for token in source_tokens(ast) {

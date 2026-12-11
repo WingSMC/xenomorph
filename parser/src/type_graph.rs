@@ -1,11 +1,17 @@
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 use std::fmt::Write as _;
 use xenomorph_common::module::XenoRegistry;
 use xenomorph_common::parser::Declaration;
 use xenomorph_common::semantic::declaration_dependencies;
 
-use crate::graph::{format_graph_diagnostic, path_for_output};
+use crate::graph::{
+    format_graph_diagnostic,
+    path_for_output,
+};
 
 pub fn run_type_graph(json: bool) {
     let registry = match XenoRegistry::load_workspace(false) {

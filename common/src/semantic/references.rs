@@ -1,9 +1,15 @@
 use std::collections::HashSet;
 
-use crate::{
-    parser::{Annotation, Declaration, Expr, Literal, SimpleType, Type, XenoType},
-    TokenData,
+use crate::parser::{
+    Annotation,
+    Declaration,
+    Expr,
+    Literal,
+    SimpleType,
+    Type,
+    XenoType,
 };
+use crate::TokenData;
 
 fn simple_references(ty: &SimpleType, references: &mut Vec<TokenData>) {
     match ty {
@@ -154,7 +160,8 @@ pub fn collect_source_type_occurrences(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{lexer::Lexer, parser::Parser};
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
 
     #[test]
     fn optional_bounds_reference_only_the_type_name() {

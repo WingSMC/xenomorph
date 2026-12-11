@@ -1,18 +1,37 @@
 // use std::any::Any;
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 use std::path::PathBuf;
 
+use crate::config::PluginConfigs;
+use crate::module::ModuleData;
+use crate::parser::{
+    Annotation,
+    Declaration,
+    Expr,
+    KeyValExpr,
+    SetType,
+    SimpleType,
+    Type,
+    XenoType,
+};
+use crate::plugins::LoadedPlugin;
+use crate::semantic::annotation_validator::AnnotationValidator;
+use crate::semantic::if_validator::IfChainValidator;
+use crate::semantic::intersection_validator::IntersectionValidator;
+use crate::semantic::name_validator::NameValidator;
+use crate::semantic::{
+    GenericParameterInfo,
+    MetadataGraph,
+    OwnedAnnotation,
+    OwnedType,
+    TypeHierarchy,
+};
 use crate::{
-    config::PluginConfigs,
-    module::ModuleData,
-    parser::{Annotation, Declaration, Expr, KeyValExpr, SetType, SimpleType, Type, XenoType},
-    plugins::LoadedPlugin,
-    semantic::{
-        annotation_validator::AnnotationValidator, if_validator::IfChainValidator,
-        intersection_validator::IntersectionValidator, name_validator::NameValidator,
-        GenericParameterInfo, MetadataGraph, OwnedAnnotation, OwnedType, TypeHierarchy,
-    },
-    TokenData, XenoDiagnostic,
+    TokenData,
+    XenoDiagnostic,
 };
 
 #[cfg(test)]
@@ -924,10 +943,12 @@ impl XenoDefNode<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        semantic::{TypeDeclarationInfo, HAS_LENGTH, NUMERIC},
-        XenoDiagSeverity,
+    use crate::semantic::{
+        TypeDeclarationInfo,
+        HAS_LENGTH,
+        NUMERIC,
     };
+    use crate::XenoDiagSeverity;
 
     fn diagnostic(severity: XenoDiagSeverity) -> XenoDiagnostic {
         XenoDiagnostic {
@@ -955,10 +976,11 @@ mod tests {
 
     #[test]
     fn sdk_errors_block_generator_finalization_but_analyzers_always_finalize() {
-        use std::sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc,
+        use std::sync::atomic::{
+            AtomicBool,
+            Ordering,
         };
+        use std::sync::Arc;
         struct Listener {
             finalized: Arc<AtomicBool>,
             severity: XenoDiagSeverity,
@@ -1003,7 +1025,10 @@ mod tests {
 
     #[test]
     fn sdk_listener_runs_module_lifecycle_without_host_validators() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::{
+            Arc,
+            Mutex,
+        };
         struct Listener(Arc<Mutex<Vec<&'static str>>>);
         impl<'src> AnalyzerListener<'src> for Listener {
             fn on_before_module(&mut self, _: &ScopeInfo) {

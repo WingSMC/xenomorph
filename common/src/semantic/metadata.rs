@@ -1,15 +1,31 @@
 //! Lifetime-free metadata exchanged with plugins and retained by semantic consumers.
 //! Names are stable graph IDs: core names are bare, plugin names use `namespace::name`. Source
 //! declarations retain their separate module-qualified hierarchy identity.
-use std::collections::{HashMap, HashSet};
+use std::collections::{
+    HashMap,
+    HashSet,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::{
-    XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParent, XenoTrait, XenoTraitKind,
+    XenoAnnotation,
+    XenoAnnotationKind,
+    XenoConstraint,
+    XenoParent,
+    XenoTrait,
+    XenoTraitKind,
     XenoType,
 };
-use crate::parser::{FloatRepresentation, FloatSize, IntegerRepresentation, IntegerSize};
+use crate::parser::{
+    FloatRepresentation,
+    FloatSize,
+    IntegerRepresentation,
+    IntegerSize,
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "IntegerSize")]
@@ -363,7 +379,10 @@ fn reject_target(constraint: &OwnedConstraint, owner: &str) -> Result<(), String
 
 pub(crate) mod unique_named_map {
     use super::*;
-    use serde::de::{MapAccess, Visitor};
+    use serde::de::{
+        MapAccess,
+        Visitor,
+    };
 
     pub fn serialize<T: Serialize, S: serde::Serializer>(
         map: &HashMap<String, T>,
@@ -540,10 +559,20 @@ impl MetadataGraph {
 mod tests {
     use super::*;
     use crate::semantic::{
-        GenericParam, OwnedLiteral, OwnedType, ScopeInfo, TypeDeclarationInfo, TypeHierarchy,
-        BUILTIN_ANNOTATIONS, BUILTIN_TRAITS, BUILTIN_TYPES,
+        GenericParam,
+        OwnedLiteral,
+        OwnedType,
+        ScopeInfo,
+        TypeDeclarationInfo,
+        TypeHierarchy,
+        BUILTIN_ANNOTATIONS,
+        BUILTIN_TRAITS,
+        BUILTIN_TYPES,
     };
-    use std::collections::{HashMap, HashSet};
+    use std::collections::{
+        HashMap,
+        HashSet,
+    };
 
     static FIRST: XenoTrait = XenoTrait {
         name: "PluginFirst",

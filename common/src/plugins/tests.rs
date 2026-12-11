@@ -1,12 +1,14 @@
 use super::*;
-use crate::{
-    config::{ConfigValue, PluginConfigs},
-    module::XenoRegistry,
-    parser::Declaration,
+use crate::config::{
+    ConfigValue,
+    PluginConfigs,
 };
-use std::{
-    fs,
-    time::{Duration, Instant},
+use crate::module::XenoRegistry;
+use crate::parser::Declaration;
+use std::fs;
+use std::time::{
+    Duration,
+    Instant,
 };
 
 struct Workspace(PathBuf);
@@ -324,7 +326,10 @@ fn parser_only_plugins_are_retained_for_analysis_and_released_for_schema_discove
 
 #[test]
 fn sdk_namespaces_declarations_that_share_builtin_names() {
-    use crate::semantic::{XenoAnnotationKind, XenoType};
+    use crate::semantic::{
+        XenoAnnotationKind,
+        XenoType,
+    };
     static TYPE: XenoType = XenoType {
         name: "string",
         documentation: Some("Plugin string"),

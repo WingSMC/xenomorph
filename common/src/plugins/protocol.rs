@@ -1,11 +1,27 @@
-use crate::{config::Config, semantic::ScopeInfo, XenoDiagSeverity, XenoDiagnostic};
-use serde::{Deserialize, Serialize};
+use crate::config::Config;
+use crate::semantic::ScopeInfo;
+use crate::{
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::path::PathBuf;
 use xenomorph_plugin_api::syntax::Syntax;
 
 pub mod path {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::path::{Path, PathBuf};
+    use serde::{
+        Deserialize,
+        Deserializer,
+        Serialize,
+        Serializer,
+    };
+    use std::path::{
+        Path,
+        PathBuf,
+    };
 
     #[derive(Serialize, Deserialize)]
     enum NativePath {
@@ -196,7 +212,10 @@ impl Diagnostic {
 }
 
 pub mod json_schema {
-    use serde::{Deserialize, Serialize};
+    use serde::{
+        Deserialize,
+        Serialize,
+    };
     pub fn serialize<S: serde::Serializer>(
         schema: &Option<serde_json::Value>,
         serializer: S,

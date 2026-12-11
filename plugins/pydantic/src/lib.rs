@@ -4,29 +4,76 @@
 //! `type` aliases, and Xenomorph's native validators become Pydantic
 //! constraints so generated models enforce the same rules as the schema.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cell::{
+    Cell,
+    RefCell,
+};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashMap,
+    HashSet,
+};
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
 
 use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
-use xenomorph_common::config::{Config, ConfigValue};
+use xenomorph_common::config::{
+    Config,
+    ConfigValue,
+};
 use xenomorph_common::parser::{
-    Annotation, Declaration, Expr, KeyValExpr, Literal, SimpleType, Type,
+    Annotation,
+    Declaration,
+    Expr,
+    KeyValExpr,
+    Literal,
+    SimpleType,
+    Type,
 };
 use xenomorph_common::plugins::protocol::CustomDeclarationRequest;
-use xenomorph_common::plugins::{CustomDeclarationMatcher, CustomDeclarationResult, XenoPlugin};
-use xenomorph_common::semantic::{
-    required_file_type_diagnostic, simple_to_owned_type, type_to_owned_type,
-    unsupported_target_type_diagnostic, use_type_override, AnalyzerListener, DeclarationAnnotation,
-    FileTypeValidator, OwnedField, OwnedLiteral, OwnedType, ScopeInfo, TypeDefinition,
-    TypeHierarchy, XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam, ANY_TARGET_PARAM,
-    LITERAL_VALUE_PARAM, STRING_LITERAL, STRING_VALUE_PARAM, STRUCT, USETYPE,
+use xenomorph_common::plugins::{
+    CustomDeclarationMatcher,
+    CustomDeclarationResult,
+    XenoPlugin,
 };
-use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
-use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
+use xenomorph_common::semantic::{
+    required_file_type_diagnostic,
+    simple_to_owned_type,
+    type_to_owned_type,
+    unsupported_target_type_diagnostic,
+    use_type_override,
+    AnalyzerListener,
+    DeclarationAnnotation,
+    FileTypeValidator,
+    OwnedField,
+    OwnedLiteral,
+    OwnedType,
+    ScopeInfo,
+    TypeDefinition,
+    TypeHierarchy,
+    XenoAnnotation,
+    XenoAnnotationKind,
+    XenoConstraint,
+    XenoParam,
+    ANY_TARGET_PARAM,
+    LITERAL_VALUE_PARAM,
+    STRING_LITERAL,
+    STRING_VALUE_PARAM,
+    STRUCT,
+    USETYPE,
+};
+use xenomorph_common::utils::{
+    extract_documentation,
+    prepare_output_folder,
+};
+use xenomorph_common::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
 
 // ── Plugin registration ─────────────────────────────────────────────
 

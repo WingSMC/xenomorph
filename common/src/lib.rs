@@ -11,7 +11,11 @@ pub mod semantic;
 mod test_strings;
 pub mod utils;
 
-pub use xenomorph_plugin_api::source::{SourceDocument, TextRange, TokenData};
+pub use xenomorph_plugin_api::source::{
+    SourceDocument,
+    TextRange,
+    TokenData,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]

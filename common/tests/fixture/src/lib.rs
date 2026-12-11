@@ -3,18 +3,30 @@ use std::{
     fs,
     io::Write,
     path::PathBuf,
-    time::{Duration, Instant},
+    time::{
+        Duration,
+        Instant,
+    },
 };
 #[cfg(not(feature = "bad-abi"))]
 use xenomorph_common::{
-    config::{Config, ConfigValue},
+    config::{
+        Config,
+        ConfigValue,
+    },
     parser::Declaration,
     plugins::{
-        protocol::CustomDeclarationRequest, CustomDeclarationMatcher, CustomDeclarationResult,
+        protocol::CustomDeclarationRequest,
+        CustomDeclarationMatcher,
+        CustomDeclarationResult,
         XenoPlugin,
     },
-    semantic::{AnalyzerListener, ScopeInfo},
-    XenoDiagSeverity, XenoDiagnostic,
+    semantic::{
+        AnalyzerListener,
+        ScopeInfo,
+    },
+    XenoDiagSeverity,
+    XenoDiagnostic,
 };
 
 #[cfg(not(feature = "bad-abi"))]
@@ -108,7 +120,10 @@ xenomorph_common::export_plugin!(PLUGIN);
 #[cfg(feature = "bad-abi")]
 #[no_mangle]
 pub extern "C" fn xenomorph_plugin_v1() -> *const xenomorph_common::plugins::abi::Header {
-    use xenomorph_common::plugins::abi::{Header, ABI_MAGIC};
+    use xenomorph_common::plugins::abi::{
+        Header,
+        ABI_MAGIC,
+    };
     static HEADER: Header = Header {
         magic: ABI_MAGIC,
         major: 2,
