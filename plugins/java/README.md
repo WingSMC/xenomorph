@@ -199,8 +199,13 @@ non-empty lists as `new ArrayList<>(Arrays.asList(...))`, and `{}` as
 `new HashMap<>()` for dictionaries or `new Inner()` for generated classes.
 `null` emits no initializer. Values Java cannot express inline, such as
 non-empty structs or lists for tuple types, are errors. Classes with Lombok
-`@Builder` get `@Builder.Default` on these fields. Gson applies initializers
-only when the class has a no-argument constructor.
+`@Builder` get `@Builder.Default` on these fields. Every generated class except
+`@Value` ones gets `@NoArgsConstructor` so Gson runs these initializers, and
+every class gets `@AllArgsConstructor`. Gson skips initializers on `@Value`
+classes and their `final` fields can't be set otherwise, so a `@Value` class
+(including `value = true` in the config) with defaulted fields is an error.
+`@java::NoArgsConstructor(...)` and `@java::AllArgsConstructor(...)`
+replace the implicit constructors to set Lombok elements such as `access`.
 
 ## Plugin lifecycle
 

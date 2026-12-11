@@ -1,22 +1,66 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 use std::fs;
 use std::path::PathBuf;
 
-use xenomorph_common::config::{Config, ConfigValue};
+use xenomorph_common::config::{
+    Config,
+    ConfigValue,
+};
 use xenomorph_common::parser::{
-    decimal_roundtrips_as, integer_fits, Annotation, Declaration, Expr, FloatSize, IntLiteral,
-    IntegerRepresentation, IntegerSize, KeyValExpr, Literal, SimpleType, Type, XenoType,
+    decimal_roundtrips_as,
+    integer_fits,
+    Annotation,
+    Declaration,
+    Expr,
+    FloatSize,
+    IntLiteral,
+    IntegerRepresentation,
+    IntegerSize,
+    KeyValExpr,
+    Literal,
+    SimpleType,
+    Type,
+    XenoType,
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
-    declaration_annotations, is_type_utility, required_file_type_diagnostic, simple_to_owned_type,
-    type_to_owned_type, unsupported_target_type_diagnostic, use_type_override, AnalyzerListener,
-    FileTypeValidator, OwnedField, OwnedLiteral, OwnedSet, OwnedType, ScopeInfo, TypeDefinition,
-    TypeHierarchy, XenoAnnotation, XenoAnnotationKind, XenoConstraint, XenoParam,
-    XenoType as SemanticType, ANY_TARGET_PARAM, EXPRESSION, USETYPE,
+    declaration_annotations,
+    is_type_utility,
+    required_file_type_diagnostic,
+    simple_to_owned_type,
+    type_to_owned_type,
+    unsupported_target_type_diagnostic,
+    use_type_override,
+    AnalyzerListener,
+    FileTypeValidator,
+    OwnedField,
+    OwnedLiteral,
+    OwnedSet,
+    OwnedType,
+    ScopeInfo,
+    TypeDefinition,
+    TypeHierarchy,
+    XenoAnnotation,
+    XenoAnnotationKind,
+    XenoConstraint,
+    XenoParam,
+    XenoType as SemanticType,
+    ANY_TARGET_PARAM,
+    EXPRESSION,
+    USETYPE,
 };
-use xenomorph_common::utils::{extract_documentation, prepare_output_folder};
-use xenomorph_common::{TokenData, XenoDiagSeverity, XenoDiagnostic};
+use xenomorph_common::utils::{
+    extract_documentation,
+    prepare_output_folder,
+};
+use xenomorph_common::{
+    TokenData,
+    XenoDiagSeverity,
+    XenoDiagnostic,
+};
 
 // ── Plugin registration ─────────────────────────────────────────────
 
@@ -82,13 +126,19 @@ macro_rules! lombok_annotation {
         };
     };
     ($constant:ident, $name:literal, { $($option:ident: $kind:ident),+ $(,)? }) => {
+        lombok_annotation!($constant, $name, concat!(
+            "Adds Lombok `@",
+            $name,
+            "` to the generated Java class."
+        ), { $($option: $kind),+ });
+    };
+    ($constant:ident, $name:literal, $summary:expr, { $($option:ident: $kind:ident),+ $(,)? }) => {
         static $constant: LombokSpec = LombokSpec {
             annotation: XenoAnnotation {
                 name: $name,
                 documentation: Some(concat!(
-                    "Adds Lombok `@",
-                    $name,
-                    "` to the generated Java class. Optional elements mirror Lombok's: `{ ",
+                    $summary,
+                    " Optional elements mirror Lombok's: `{ ",
                     $(stringify!($option), ": ", stringify!($kind), ", ",)+
                     "}`. AccessLevel values are strings such as \"PROTECTED\"."
                 )),
@@ -104,7 +154,8 @@ macro_rules! lombok_annotation {
 lombok_annotation!(ACCESSORS, "Accessors", {
     fluent: Bool, chain: Bool, makeFinal: Bool, prefix: String,
 });
-lombok_annotation!(ALL_ARGS_CONSTRUCTOR, "AllArgsConstructor", {
+lombok_annotation!(ALL_ARGS_CONSTRUCTOR, "AllArgsConstructor",
+    "Customizes the Lombok `@AllArgsConstructor` every generated class gets.", {
     staticName: String, access: AccessLevel,
 });
 lombok_annotation!(BUILDER, "Builder", {
@@ -117,7 +168,8 @@ lombok_annotation!(EQUALS_AND_HASH_CODE, "EqualsAndHashCode", {
 });
 lombok_annotation!(GETTER, "Getter", { value: AccessLevel, lazy: Bool });
 lombok_annotation!(NON_NULL, "NonNull", {});
-lombok_annotation!(NO_ARGS_CONSTRUCTOR, "NoArgsConstructor", {
+lombok_annotation!(NO_ARGS_CONSTRUCTOR, "NoArgsConstructor",
+    "Customizes the Lombok `@NoArgsConstructor` every non-`@Value` class gets; on a `@Value` class it adds one (needs `force: true`).", {
     staticName: String, access: AccessLevel, force: Bool,
 });
 lombok_annotation!(REQUIRED_ARGS_CONSTRUCTOR, "RequiredArgsConstructor", {
@@ -473,6 +525,22 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
                 }
                 if matches!(&t.0, Type::Tuple(_)) {
                     self.has_tuples = true;
+                }
+                let lombok_decorators = collect_lombok_decorators(&t.1, &self.source);
+                if has_decorator(&self.class_annotations(&lombok_decorators), "Value") {
+                    let defaulted = self.defaulted_fields(&t.0);
+                    if !defaulted.is_empty() {
+                        errors.push(XenoDiagnostic {
+                            tags: vec![],
+                            location: *name,
+                            message: format!(
+                                "Lombok `@Value` class '{type_name}' can't keep the defaults of {}: Gson skips their initializers and the `final` fields can't be set otherwise. Remove `@Value` (or `value = true`) or the defaults.",
+                                defaulted.join(", ")
+                            ),
+                            severity: XenoDiagSeverity::Err,
+                        });
+                        continue;
+                    }
                 }
                 if let Some(content) =
                     self.generate_type_decl(docs, type_name, generics.as_deref(), t)
@@ -1346,17 +1414,7 @@ impl JavaGenerator {
         java_name: &str,
         builder: bool,
     ) {
-        // Unsupported values were reported by `report_unsupported_defaults`.
-        let initializer = self
-            .type_hierarchy
-            .type_annotation_any(ty, &["default", "defaultIfMissing"])
-            .and_then(|annotation| annotation.arguments.first())
-            .filter(|value| !is_null(value))
-            .and_then(|value| {
-                self.java_value(value, &self.resolve_keeping_overrides(ty), imports)
-                    .ok()
-            });
-        let Some(initializer) = initializer else {
+        let Some(initializer) = self.default_initializer(ty, imports) else {
             field_block.push_str(&format!("    private {java_type} {java_name};\n"));
             return;
         };
@@ -1367,6 +1425,64 @@ impl JavaGenerator {
         field_block.push_str(&format!(
             "    private {java_type} {java_name} = {initializer};\n"
         ));
+    }
+
+    fn default_initializer(
+        &self,
+        ty: &OwnedType,
+        imports: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        // Unsupported values were reported by `report_unsupported_defaults`.
+        self.type_hierarchy
+            .type_annotation_any(ty, &["default", "defaultIfMissing"])
+            .and_then(|annotation| annotation.arguments.first())
+            .filter(|value| !is_null(value))
+            .and_then(|value| {
+                self.java_value(value, &self.resolve_keeping_overrides(ty), imports)
+                    .ok()
+            })
+    }
+
+    /// Source names of the fields `push_field` would initialize from a default.
+    fn defaulted_fields(&self, ty: &Type) -> Vec<String> {
+        let fields: Vec<(String, OwnedType)> = if let Some(fields) = self
+            .evaluated_utility_fields(ty)
+            .or_else(|| self.intersection_fields(ty))
+        {
+            fields
+                .into_iter()
+                .map(|field| (field.name, field.ty))
+                .collect()
+        } else {
+            match ty {
+                Type::Struct(fields) => fields
+                    .iter()
+                    .map(|(key, value, _)| {
+                        (
+                            key.text(&self.source).to_string(),
+                            simple_to_owned_type(value, &self.source),
+                        )
+                    })
+                    .collect(),
+                Type::Tuple(items) => items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        (
+                            format!("item{index}"),
+                            simple_to_owned_type(item, &self.source),
+                        )
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        };
+        fields
+            .into_iter()
+            .filter(|(_, ty)| !matches!(ty, OwnedType::Literal(_)))
+            .filter(|(_, ty)| self.default_initializer(ty, &mut BTreeSet::new()).is_some())
+            .map(|(name, _)| format!("'{name}'"))
+            .collect()
     }
 
     /// Rejects `@default` values that `java_value` cannot express.
@@ -1503,6 +1619,18 @@ impl JavaGenerator {
         }
         for decorator in type_lombok_decorators {
             push_decorator(&mut annotations, decorator);
+        }
+
+        // Without a no-args constructor Gson allocates via Unsafe and skips field initializers.
+        let has = |name: &str| annotations.iter().any(|a| decorator_base(a) == name);
+        let no_args = !has("Value") && !has("NoArgsConstructor");
+        // Any explicit constructor suppresses the all-args one `@Builder` and `@Value` rely on.
+        let all_args = !has("AllArgsConstructor");
+        if no_args {
+            annotations.push("NoArgsConstructor".to_string());
+        }
+        if all_args {
+            annotations.push("AllArgsConstructor".to_string());
         }
 
         // `@Data` and `@Value` already bundle getters (and setters for
@@ -2318,9 +2446,13 @@ fn annotation_range(annotation: &Annotation, source: &str) -> TokenData {
 }
 
 fn has_builder(class_annotations: &[String]) -> bool {
+    has_decorator(class_annotations, "Builder")
+}
+
+fn has_decorator(class_annotations: &[String], name: &str) -> bool {
     class_annotations
         .iter()
-        .any(|annotation| decorator_base(annotation) == "Builder")
+        .any(|annotation| decorator_base(annotation) == name)
 }
 
 fn literal_to_java(literal: &Literal, java_type: &str) -> String {
@@ -3080,10 +3212,16 @@ public final class TupleTypeAdapterFactory implements TypeAdapterFactory {
 mod tests {
     use super::*;
     const FIXTURE_SOURCE: &str = "displayName string /** Name shown to users. */ 256 T HasLength name UserName values NonEmpty u8 box Box UserAge email bool Ty \"#nv\\\"Store\" symbol Alias";
-    use xenomorph_common::semantic::{GenericParameterInfo, TypeDeclarationInfo, BUILTIN_TYPES};
-    use xenomorph_common::{
-        lexer::Lexer,
-        parser::{IntegerRepresentation, IntegerSize, Parser},
+    use xenomorph_common::lexer::Lexer;
+    use xenomorph_common::parser::{
+        IntegerRepresentation,
+        IntegerSize,
+        Parser,
+    };
+    use xenomorph_common::semantic::{
+        GenericParameterInfo,
+        TypeDeclarationInfo,
+        BUILTIN_TYPES,
     };
 
     fn fixture_generator() -> JavaGenerator {
@@ -4180,7 +4318,12 @@ mod tests {
         let generator = JavaGenerator::new();
         assert_eq!(
             generator.class_annotations(&[]),
-            vec!["Getter".to_string(), "Setter".to_string()]
+            vec![
+                "NoArgsConstructor",
+                "AllArgsConstructor",
+                "Getter",
+                "Setter"
+            ]
         );
     }
 
@@ -4192,7 +4335,67 @@ mod tests {
         generator.blanket_builder = true;
         assert_eq!(
             generator.class_annotations(&[]),
-            vec!["Data".to_string(), "Builder".to_string()]
+            vec![
+                "Data".to_string(),
+                "Builder".to_string(),
+                "NoArgsConstructor".to_string(),
+                "AllArgsConstructor".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn implicit_constructors_follow_blanket_settings() {
+        for bits in 0..8u8 {
+            let mut generator = JavaGenerator::new();
+            generator.blanket_data = bits & 1 != 0;
+            generator.blanket_builder = bits & 2 != 0;
+            generator.blanket_value = bits & 4 != 0;
+            let annotations = generator.class_annotations(&[]);
+            let count = |name: &str| annotations.iter().filter(|a| *a == name).count();
+            let value = generator.blanket_value;
+            assert_eq!(
+                count("NoArgsConstructor"),
+                usize::from(!value),
+                "{annotations:?}"
+            );
+            assert_eq!(count("AllArgsConstructor"), 1, "{annotations:?}");
+            assert!(count("Builder") <= 1 && count("Data") <= 1 && count("Value") <= 1);
+        }
+    }
+
+    #[test]
+    fn implicit_constructors_respect_type_level_decorators() {
+        let mut generator = JavaGenerator::new();
+        generator.blanket_builder = true;
+        assert_eq!(
+            generator.class_annotations(&["Value".to_string()]),
+            vec!["Builder", "Value", "AllArgsConstructor"]
+        );
+        assert_eq!(
+            generator.class_annotations(&[
+                "AllArgsConstructor(staticName = \"of\")".to_string(),
+                "NoArgsConstructor(access = AccessLevel.PRIVATE)".to_string(),
+            ]),
+            vec![
+                "Builder",
+                "AllArgsConstructor(staticName = \"of\")",
+                "NoArgsConstructor(access = AccessLevel.PRIVATE)",
+                "Getter",
+                "Setter",
+            ]
+        );
+        assert_eq!(
+            generator.class_annotations(&[
+                "Value".to_string(),
+                "NoArgsConstructor(force = true)".to_string(),
+            ]),
+            vec![
+                "Builder",
+                "Value",
+                "NoArgsConstructor(force = true)",
+                "AllArgsConstructor",
+            ]
         );
     }
 
@@ -4202,7 +4405,7 @@ mod tests {
         let decorators = vec!["Value".to_string()];
         assert_eq!(
             generator.class_annotations(&decorators),
-            vec!["Value".to_string()]
+            vec!["Value", "AllArgsConstructor"]
         );
     }
 
@@ -4432,6 +4635,54 @@ mod tests {
             assert!(plain.contains(expected), "missing {expected:?} in\n{plain}");
         }
         assert_eq!(plain.matches("@Builder.Default").count(), 8, "{plain}");
+        assert!(plain.contains("@NoArgsConstructor\n"), "{plain}");
+        assert!(plain.contains("@AllArgsConstructor\n"), "{plain}");
+    }
+
+    #[test]
+    fn value_classes_with_defaults_are_errors() {
+        let source = concat!(
+            "type Port = u16 @default(8080); ",
+            "type Name = ?string @defaultIfMissing(\"anon\"); ",
+            "type Server = { port: Port, name: Name, host: string, kind: \"web\" } @java::Value; ",
+            "type Pair = [Port, string] @java::Value; ",
+            "type Plain = { port: Port }; ",
+            "type Bare = { host: string } @java::Value;",
+        );
+        let ast = parse(source);
+        let mut generator = generator_with_declarations(&ast, source);
+        let mut errors = Vec::new();
+
+        generator.on_before_ast(&ast, &mut errors);
+
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].location.text(source), "Server");
+        assert!(
+            errors[0].message.contains("'port', 'name':"),
+            "{}",
+            errors[0].message
+        );
+        assert_eq!(errors[1].location.text(source), "Pair");
+        assert!(
+            errors[1].message.contains("'item0':"),
+            "{}",
+            errors[1].message
+        );
+        let generated: Vec<_> = generator
+            .files
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert!(generated.contains(&"Plain") && generated.contains(&"Bare"));
+        assert!(!generated.contains(&"Server") && !generated.contains(&"Pair"));
+
+        let mut generator = generator_with_declarations(&ast, source);
+        generator.blanket_value = true;
+        let mut errors = Vec::new();
+        generator.on_before_ast(&ast, &mut errors);
+        assert!(errors
+            .iter()
+            .any(|error| error.location.text(source) == "Plain"));
     }
 
     #[test]
