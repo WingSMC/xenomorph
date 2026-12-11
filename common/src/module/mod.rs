@@ -745,7 +745,12 @@ impl XenoRegistry {
         self.refresh_bindings();
         let (order, blocked) = self.graph_order();
         // Kahn's remaining vertices are cycles and every importer of a cycle.
+        let blocked_set: HashSet<_> = blocked.iter().cloned().collect();
         for path in blocked {
+            let message = {
+                let index = self.index.read().unwrap();
+                Self::dependency_cycle_message(&index, &path, &blocked_set)
+            };
             let handle = self.module_cache.read().unwrap().get(&path).cloned();
             if let Some(handle) = handle {
                 let mut module = handle.write().unwrap();
@@ -762,7 +767,7 @@ impl XenoRegistry {
                 module.module_errors.push(ModuleDiagnostic {
                     tags: vec![],
                     module_path: path,
-                    message: "Module dependency cycle; semantic scans are deferred until the cycle is removed".into(),
+                    message,
                     location,
                     phase: ErrorPhase::Module,
                     severity: XenoDiagSeverity::Err,
@@ -919,6 +924,62 @@ impl XenoRegistry {
         }
         paths.sort();
         paths
+    }
+    /// Every blocked module imports another blocked module, so a walk over
+    /// blocked imports always ends in a cycle.
+    fn dependency_cycle_message(
+        index: &HashMap<ModulePath, ModuleSummary>,
+        start: &str,
+        blocked: &HashSet<ModulePath>,
+    ) -> String {
+        let blocked_imports = |path: &str| -> Vec<&ModulePath> {
+            let mut imports: Vec<_> = index
+                .get(path)
+                .into_iter()
+                .flat_map(|m| &m.imports)
+                .filter(|p| blocked.contains(*p))
+                .collect();
+            imports.sort();
+            imports.dedup();
+            imports
+        };
+        const SUFFIX: &str = "semantic scans are deferred until the cycle is removed";
+
+        // Prefer the shortest cycle through `start` when it is a cycle member.
+        let mut parents: HashMap<&str, &str> = HashMap::new();
+        let mut pending = VecDeque::from([start]);
+        while let Some(path) = pending.pop_front() {
+            for import in blocked_imports(path) {
+                if import == start {
+                    let mut cycle = vec![start];
+                    let mut current = path;
+                    while current != start {
+                        cycle.push(current);
+                        current = parents[current];
+                    }
+                    cycle.push(start);
+                    cycle.reverse();
+                    return format!("Module dependency cycle: {}; {SUFFIX}", cycle.join(" -> "));
+                }
+                if !parents.contains_key(import.as_str()) {
+                    parents.insert(import, path);
+                    pending.push_back(import);
+                }
+            }
+        }
+
+        let mut chain = vec![start];
+        while let Some(next) = blocked_imports(chain[chain.len() - 1]).into_iter().next() {
+            let repeated = chain.contains(&next.as_str());
+            chain.push(next);
+            if repeated {
+                break;
+            }
+        }
+        format!(
+            "Module dependency cycle reached through imports: {}; {SUFFIX}",
+            chain.join(" -> ")
+        )
     }
     fn transitive_importers(
         cache: &HashMap<ModulePath, ModuleSummary>,
@@ -2448,11 +2509,19 @@ mod update_tests {
             &registry.root.join("index.xen"),
             "import a::A; pub type Root = A;".into(),
         );
-        for path in ["a", "b", "index"] {
-            assert!(registry
-                .get_all_errors_for(path)
-                .iter()
-                .any(|d| d.message.contains("cycle")));
+        for (path, cycle) in [
+            ("a", "Module dependency cycle: a -> b -> a;"),
+            ("b", "Module dependency cycle: b -> a -> b;"),
+            (
+                "index",
+                "Module dependency cycle reached through imports: index -> a -> b -> a;",
+            ),
+        ] {
+            let errors = registry.get_all_errors_for(path);
+            assert!(
+                errors.iter().any(|d| d.message.starts_with(cycle)),
+                "{errors:?}"
+            );
         }
         let errors = registry.load_module_from_source(
             &registry.root.join("b.xen"),
@@ -2463,6 +2532,43 @@ mod update_tests {
             !errors.iter().any(|d| d.severity == XenoDiagSeverity::Err),
             "{errors:?}"
         );
+        fs::remove_dir_all(&registry.root).unwrap();
+    }
+    #[test]
+    fn cycles_longer_than_two_edges_are_named_in_full() {
+        let registry = registry();
+        for (path, source) in [
+            ("a", "import b::B; pub type A = string;"),
+            ("b", "import c::C; pub type B = string;"),
+            ("c", "import d::D; pub type C = string;"),
+            ("d", "import a::A; pub type D = string;"),
+            ("side", "import c::C; pub type Side = string;"),
+        ] {
+            fs::write(registry.root.join(format!("{path}.xen")), source).unwrap();
+        }
+        registry.load_module_from_source(
+            &registry.root.join("index.xen"),
+            "import a::A; import side::Side; pub type Root = A | Side;".into(),
+        );
+        for (path, cycle) in [
+            ("a", "Module dependency cycle: a -> b -> c -> d -> a;"),
+            ("c", "Module dependency cycle: c -> d -> a -> b -> c;"),
+            ("d", "Module dependency cycle: d -> a -> b -> c -> d;"),
+            (
+                "side",
+                "Module dependency cycle reached through imports: side -> c -> d -> a -> b -> c;",
+            ),
+            (
+                "index",
+                "Module dependency cycle reached through imports: index -> a -> b -> c -> d -> a;",
+            ),
+        ] {
+            let errors = registry.get_all_errors_for(path);
+            assert!(
+                errors.iter().any(|d| d.message.starts_with(cycle)),
+                "{path}: {errors:?}"
+            );
+        }
         fs::remove_dir_all(&registry.root).unwrap();
     }
     #[test]
@@ -2547,10 +2653,9 @@ mod update_tests {
         let path = registry.root.join("index.xen");
         registry
             .load_module_from_source(&path, "import index::First; pub type Root = string;".into());
-        assert!(registry
-            .get_all_errors_for("index")
-            .iter()
-            .any(|d| d.message.contains("cycle")));
+        assert!(registry.get_all_errors_for("index").iter().any(|d| d
+            .message
+            .starts_with("Module dependency cycle: index -> index;")));
         registry.load_module_from_source(&path, "pub type Root = string;".into());
         let root = registry.find_declaration("index", "Root").unwrap().semantic;
         registry.load_module_from_source(&path, "pub type Root = string;".into());
