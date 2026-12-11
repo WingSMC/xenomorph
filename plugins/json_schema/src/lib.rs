@@ -306,20 +306,22 @@ impl JsonSchemaGenerator {
             Type::Struct(fields) => self.struct_to_schema(fields, context),
             Type::Enum(variants) => self.enum_to_schema(variants, context),
             Type::Sum(items) => json!({
-                "anyOf": items
-                    .iter()
-                    .map(|item| self.simple_type_to_schema(item, context))
-                    .collect::<Vec<_>>()
+                "anyOf": unique_schemas(
+                    items
+                        .iter()
+                        .map(|item| self.simple_type_to_schema(item, context))
+                )
             }),
             Type::Intersection(items) => {
                 if let Some(schema) = self.dict_intersection_schema(items, context) {
                     return schema;
                 }
                 json!({
-                    "allOf": items
-                        .iter()
-                        .map(|item| self.simple_type_to_schema(item, context))
-                        .collect::<Vec<_>>()
+                    "allOf": unique_schemas(
+                        items
+                            .iter()
+                            .map(|item| self.simple_type_to_schema(item, context))
+                    )
                 })
             }
         }
@@ -556,10 +558,7 @@ impl JsonSchemaGenerator {
                     .collect::<Vec<_>>()
             }),
             OwnedType::Sum(items) => json!({
-                "anyOf": items
-                    .iter()
-                    .map(|item| self.owned_type_to_schema(item))
-                    .collect::<Vec<_>>()
+                "anyOf": unique_schemas(items.iter().map(|item| self.owned_type_to_schema(item)))
             }),
             OwnedType::Intersection(items) => {
                 if let Some((shape, extra)) = self
@@ -574,10 +573,7 @@ impl JsonSchemaGenerator {
                     return schema;
                 }
                 json!({
-                    "allOf": items
-                        .iter()
-                        .map(|item| self.owned_type_to_schema(item))
-                        .collect::<Vec<_>>()
+                    "allOf": unique_schemas(items.iter().map(|item| self.owned_type_to_schema(item)))
                 })
             }
             OwnedType::Generic { name, .. } => json!({ "x-xenomorph-generic-parameter": name }),
@@ -1086,6 +1082,17 @@ fn integer_schema(name: &str) -> Option<Value> {
 
 // ── Literal & misc helpers ──────────────────────────────────────────
 
+/// Distinct source types can map to the same schema (e.g. `f64` and `decimal`).
+fn unique_schemas(schemas: impl Iterator<Item = Value>) -> Vec<Value> {
+    let mut unique = Vec::new();
+    for schema in schemas {
+        if !unique.contains(&schema) {
+            unique.push(schema);
+        }
+    }
+    unique
+}
+
 /// A prefilled set is a value type accepting exactly its literals. The
 /// element schema (or the literals' shared JSON type) keeps its constraints.
 fn literal_set_schema(element: Option<Value>, values: Vec<Value>) -> Value {
@@ -1337,6 +1344,15 @@ mod tests {
             }
             _ => {}
         }
+    }
+
+    #[test]
+    fn sums_dedupe_members_that_map_to_the_same_schema() {
+        let defs = generate_defs("type A = |string|f64|decimal|bool;");
+        assert_eq!(
+            defs["A"]["anyOf"],
+            json!([{ "type": "string" }, { "type": "number" }, { "type": "boolean" }])
+        );
     }
 
     #[test]

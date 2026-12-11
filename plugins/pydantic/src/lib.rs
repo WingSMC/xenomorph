@@ -2200,8 +2200,16 @@ impl PydanticGenerator {
         }
         if let Some(position) = literal_position {
             let literal = self.symbol("typing", "Literal");
-            parts.insert(position, format!("{literal}[{}]", literals.join(", ")));
+            let mut unique: Vec<String> = Vec::new();
+            for value in literals {
+                if !unique.contains(&value) {
+                    unique.push(value);
+                }
+            }
+            parts.insert(position, format!("{literal}[{}]", unique.join(", ")));
         }
+        let mut seen = HashSet::new();
+        parts.retain(|part| seen.insert(part.clone()));
         if nullable || parts.is_empty() {
             parts.push("None".into());
         }

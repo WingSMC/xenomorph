@@ -51,6 +51,17 @@ fn generate(source: &str) -> String {
     output
 }
 
+#[test]
+fn unions_dedupe_members_that_map_to_the_same_python_type() {
+    let output = generate("pub type A = |string|string|bool|\"x\"|\"x\";");
+    let line = output
+        .lines()
+        .find(|line| line.contains("A =") || line.contains("type A"))
+        .unwrap_or_else(|| panic!("{output}"));
+    assert_eq!(line.matches("str").count(), 1, "{output}");
+    assert_eq!(line.matches("\"x\"").count(), 1, "{output}");
+}
+
 /// Exercise the actual generated source when Python 3.12+ and Pydantic v2
 /// are installed. Generator-only tests remain usable without Python.
 fn assert_python(output: &str, assertions: &str) {

@@ -605,11 +605,10 @@ fn type_to_ts(ty: &Type, source: &str) -> String {
         ),
         Type::Set(set) => match (&set.element_type, &set.values) {
             (_, Some(values)) if values.is_empty() => "never".to_string(),
-            (_, Some(values)) => values
-                .iter()
-                .map(|value| literal_to_ts(value, source))
-                .collect::<Vec<_>>()
-                .join(" | "),
+            (_, Some(values)) => join_unique(
+                values.iter().map(|value| literal_to_ts(value, source)),
+                " | ",
+            ),
             (Some(element), None) => format!("Set<{}>", simple_type_to_ts(element, source)),
             (None, None) => unreachable!("the parser rejects sets without a type or prefill"),
         },
@@ -638,17 +637,29 @@ fn type_to_ts(ty: &Type, source: &str) -> String {
             })
             .collect::<Vec<_>>()
             .join(" | "),
-        Type::Sum(items) => items
-            .iter()
-            .map(|value| optional_aware_ts(value, source))
-            .collect::<Vec<_>>()
-            .join(" | "),
-        Type::Intersection(items) => items
-            .iter()
-            .map(|value| simple_type_to_ts(value, source))
-            .collect::<Vec<_>>()
-            .join(" & "),
+        Type::Sum(items) => join_unique(
+            items.iter().flat_map(|value| {
+                let undefined = value.is_optional().then(|| "undefined".to_string());
+                std::iter::once(simple_type_to_ts(value, source)).chain(undefined)
+            }),
+            " | ",
+        ),
+        Type::Intersection(items) => join_unique(
+            items.iter().map(|value| simple_type_to_ts(value, source)),
+            " & ",
+        ),
     }
+}
+
+/// Distinct source types can map to the same TypeScript type (e.g. `u32` and `f64`).
+fn join_unique(parts: impl Iterator<Item = String>, separator: &str) -> String {
+    let mut unique: Vec<String> = Vec::new();
+    for part in parts {
+        if !unique.contains(&part) {
+            unique.push(part);
+        }
+    }
+    unique.join(separator)
 }
 
 /// Struct fields spell optionality with `?:`. Aliases, tuples, and unions have
@@ -1250,6 +1261,26 @@ const missingPresent: Present = undefined;
         assert!(out.contains(" * A user-facing profile."));
         assert!(out.contains("   * Name shown to users."));
         assert!(out.contains("  displayName: string;"));
+    }
+
+    #[test]
+    fn unions_dedupe_members_that_map_to_the_same_typescript_type() {
+        use xenomorph_common::{lexer::Lexer, parser::Parser};
+        let source = "type A = |string|u32|f64|bool; type B = |?u32|?f64|string;";
+        let tokens = Lexer::tokenize(source).unwrap();
+        let (ast, diagnostics) = Parser::parse(&tokens, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let rendered = ast
+            .iter()
+            .filter_map(|declaration| match declaration {
+                Declaration::Type { ty, .. } => Some(type_to_ts(&ty.0, source)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rendered,
+            ["string | number | boolean", "number | undefined | string"]
+        );
     }
 
     #[test]
