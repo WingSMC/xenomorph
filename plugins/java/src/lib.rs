@@ -1435,7 +1435,7 @@ impl JavaGenerator {
         // Unsupported values were reported by `report_unsupported_defaults`.
         self.type_hierarchy
             .type_annotation_any(ty, &["default", "defaultIfMissing"])
-            .and_then(|annotation| annotation.arguments.first())
+            .and_then(|annotation| annotation.type_argument(0))
             .filter(|value| !is_null(value))
             .and_then(|value| {
                 self.java_value(value, &self.resolve_keeping_overrides(ty), imports)
@@ -1507,7 +1507,7 @@ impl JavaGenerator {
                     .filter(|declared| {
                         matches!(declared.name.as_str(), "default" | "defaultIfMissing")
                     })
-                    .find_map(|declared| declared.arguments.into_iter().next())
+                    .find_map(|declared| declared.type_argument(0).cloned())
                     .filter(|value| !is_null(value))
             else {
                 continue;

@@ -7,11 +7,9 @@ use std::collections::{
     HashSet,
 };
 
-use xenomorph_common::parser::{
-    Declaration,
-    Expr,
-};
+use xenomorph_common::parser::Declaration;
 use xenomorph_common::semantic::{
+    AnnotationArgument,
     OwnedField,
     OwnedLiteral,
     OwnedType,
@@ -35,14 +33,14 @@ use super::{
 pub(crate) const ANNOTATION: &str = "TS::zod";
 const SUFFIX: &str = "ZodSchema";
 const UTILITIES: &[&str] = &["Pick", "Omit", "Partial", "Complete", "Keyof", "Required"];
+/// Utilities that map a `z.object` to a `z.object`.
+const OBJECT_UTILITIES: &[&str] = &["Pick", "Omit", "Partial", "Complete"];
 
 /// Generated Zod code for one module.
 pub(crate) struct ZodSchemas {
     /// `import` lines, starting with the `zod` default import.
     pub imports: String,
     pub body: String,
-    /// TypeScript type names referenced by recursive schema annotations.
-    pub type_names: HashSet<String>,
 }
 
 /// Module path and declaration name of a source declaration.
@@ -56,28 +54,28 @@ pub(crate) fn generate(
     source: &str,
     module_path: &str,
     hierarchy: &TypeHierarchy,
-    imported_types: &HashMap<String, Vec<String>>,
     errors: &mut Vec<XenoDiagnostic>,
 ) -> Option<ZodSchemas> {
     let mut roots = Vec::new();
-    let mut patterns = HashMap::new();
+    let mut public = HashSet::new();
     for declaration in ast {
-        let Declaration::Type { name, ty, .. } = declaration else {
+        let Declaration::Type {
+            public: visibility,
+            name,
+            ty,
+            ..
+        } = declaration
+        else {
             continue;
         };
-        for annotation in &ty.1 {
-            match annotation.ident.text(source) {
-                ANNOTATION => roots.push((name.text(source).to_string(), annotation.ident)),
-                "match" => {
-                    if let Some(Expr::Regex(pattern)) = annotation.params.first() {
-                        patterns.insert(
-                            name.text(source).to_string(),
-                            pattern.text(source).to_string(),
-                        );
-                    }
-                }
-                _ => {}
-            }
+        if visibility.is_some() {
+            public.insert(name.text(source).to_string());
+        }
+        if let Some(annotation) =
+            ty.1.iter()
+                .find(|annotation| annotation.ident.text(source) == ANNOTATION)
+        {
+            roots.push((name.text(source).to_string(), annotation.ident));
         }
     }
     if roots.is_empty() {
@@ -87,15 +85,13 @@ pub(crate) fn generate(
     let mut generator = ZodGenerator {
         hierarchy,
         module_path,
-        imported_types,
-        patterns,
+        public,
         names: HashMap::new(),
         taken: HashSet::new(),
         emitted: HashSet::new(),
         stack: Vec::new(),
         recursive: HashSet::new(),
         imports: BTreeMap::new(),
-        type_names: HashSet::new(),
         body: String::new(),
         problems: Vec::new(),
     };
@@ -142,7 +138,6 @@ pub(crate) fn generate(
     Some(ZodSchemas {
         imports,
         body: generator.body,
-        type_names: generator.type_names,
     })
 }
 
@@ -153,27 +148,50 @@ fn is_tagged(definition: &TypeDefinition) -> bool {
         .any(|annotation| annotation.name == ANNOTATION)
 }
 
+/// The source declaration a named type refers to.
+fn declaration<'h>(
+    hierarchy: &'h TypeHierarchy,
+    ty: &OwnedType,
+    context: &str,
+    params: &[String],
+) -> Option<&'h TypeDefinition> {
+    let definition = match ty {
+        OwnedType::Named { name, .. } if !params.contains(name) => {
+            hierarchy.get_type_from(Some(context), name)
+        }
+        OwnedType::Qualified {
+            module_path, name, ..
+        } => hierarchy.get_type_in(module_path.as_deref(), name),
+        _ => None,
+    }?;
+    definition.module_path.as_ref().map(|_| definition)
+}
+
 struct ZodGenerator<'a> {
     hierarchy: &'a TypeHierarchy,
     module_path: &'a str,
-    imported_types: &'a HashMap<String, Vec<String>>,
-    /// Regex literals of local `@match` annotations; the hierarchy drops them.
-    patterns: HashMap<String, String>,
+    /// Names of `pub` local declarations.
+    public: HashSet<String>,
     names: HashMap<Key, String>,
     taken: HashSet<String>,
     emitted: HashSet<Key>,
     stack: Vec<Key>,
     recursive: HashSet<Key>,
-    /// Schemas of declarations tagged in other modules: `(exported, local alias)`.
+    /// Schemas imported from the modules that declare them: `(exported, local alias)`.
     imports: BTreeMap<String, Vec<(String, String)>>,
-    type_names: HashSet<String>,
     body: String,
     problems: Vec<(XenoDiagSeverity, String)>,
 }
 
 impl ZodGenerator<'_> {
     fn problem(&mut self, message: String) -> String {
-        self.problems.push((XenoDiagSeverity::Err, message));
+        if !self
+            .problems
+            .iter()
+            .any(|(_, existing)| *existing == message)
+        {
+            self.problems.push((XenoDiagSeverity::Err, message));
+        }
         "z.unknown()".to_string()
     }
 
@@ -187,24 +205,34 @@ impl ZodGenerator<'_> {
             name = format!("{}{index}{SUFFIX}", key.1);
             index += 1;
         }
-        let tagged_elsewhere = key.0 != self.module_path
-            && self
-                .hierarchy
-                .get_type_in(Some(&key.0), &key.1)
-                .is_some_and(is_tagged);
-        if tagged_elsewhere {
+        if key.0 != self.module_path {
             self.imports
                 .entry(key.0.clone())
                 .or_default()
                 .push((format!("{}{SUFFIX}", key.1), name.clone()));
-            self.emitted.insert(key.clone());
         }
         self.names.insert(key.clone(), name.clone());
         name
     }
 
-    fn reference(&mut self, module_path: &str, name: &str, arguments: Vec<String>) -> String {
-        let key = (module_path.to_string(), name.to_string());
+    fn untagged(&mut self, definition: &TypeDefinition) -> String {
+        let module_path = definition.module_path.as_deref().unwrap_or_default();
+        let location = match module_path == self.module_path {
+            true => String::new(),
+            false => format!(" (module '{module_path}')"),
+        };
+        self.problem(format!(
+            "dependency '{}'{location} is not tagged with @{ANNOTATION}()",
+            definition.name
+        ))
+    }
+
+    fn reference(&mut self, definition: &TypeDefinition, arguments: Vec<String>) -> String {
+        let module_path = definition.module_path.as_deref().unwrap_or_default();
+        if !is_tagged(definition) {
+            return self.untagged(definition);
+        }
+        let key = (module_path.to_string(), definition.name.clone());
         let schema = self.schema_name(&key);
         let call = match arguments.is_empty() {
             true => schema,
@@ -214,13 +242,13 @@ impl ZodGenerator<'_> {
             self.recursive.insert(key);
             return format!("z.lazy(() => {call})");
         }
-        if !self.emitted.contains(&key) {
+        if key.0 == self.module_path && !self.emitted.contains(&key) {
             self.emit(&key);
         }
         call
     }
 
-    /// Writes the schema of a declaration after the schemas it depends on.
+    /// Writes the schema of a local declaration after the local schemas it depends on.
     fn emit(&mut self, key: &Key) {
         let hierarchy = self.hierarchy;
         let Some(definition) = hierarchy.get_type_in(Some(&key.0), &key.1) else {
@@ -238,14 +266,15 @@ impl ZodGenerator<'_> {
         self.stack.pop();
         self.emitted.insert(key.clone());
 
-        let export = match key.0 == self.module_path && is_tagged(definition) {
+        let export = match self.public.contains(&key.1) {
             true => "export ",
             false => "",
         };
         let recursive = self.recursive.contains(key);
         if params.is_empty() {
+            // A recursive schema needs an explicit type to break TypeScript's inference cycle.
             let annotation = match recursive {
-                true => format!(": {}", self.recursive_annotation(key)),
+                true => format!(": z.ZodType<{}>", key.1),
                 false => String::new(),
             };
             self.body.push_str(&format!(
@@ -254,13 +283,13 @@ impl ZodGenerator<'_> {
         } else {
             let bounds: Vec<_> = params
                 .iter()
-                .map(|parameter| format!("{parameter} extends z.ZodTypeAny"))
+                .map(|parameter| format!("{parameter} extends z.ZodType"))
                 .collect();
             let params: Vec<_> = params
                 .iter()
                 .map(|parameter| format!("{parameter}: {parameter}"))
                 .collect();
-            let returns = if recursive { ": z.ZodTypeAny" } else { "" };
+            let returns = if recursive { ": z.ZodType" } else { "" };
             self.body.push_str(&format!(
                 "{export}const {name} = <{}>({}){returns} => {expression};\n",
                 bounds.join(", "),
@@ -269,28 +298,11 @@ impl ZodGenerator<'_> {
         }
     }
 
-    /// A recursive schema needs an explicit type to break TypeScript's inference cycle.
-    fn recursive_annotation(&mut self, key: &Key) -> String {
-        let visible = key.0 == self.module_path
-            || self
-                .imported_types
-                .get(&key.0)
-                .is_some_and(|names| names.contains(&key.1));
-        if !visible {
-            return "z.ZodTypeAny".to_string();
-        }
-        self.type_names.insert(key.1.clone());
-        format!("z.ZodType<{}>", key.1)
-    }
-
     fn declaration_schema(&mut self, definition: &TypeDefinition, params: &[String]) -> String {
         let context = definition.module_path.as_deref().unwrap_or_default();
         if let Some(override_type) = definition.use_type("TS") {
             return match override_type {
-                OwnedType::Literal(OwnedLiteral::String(code)) if context == self.module_path => {
-                    format!("z.custom<{code}>()")
-                }
-                OwnedType::Literal(OwnedLiteral::String(_)) => "z.any()".to_string(),
+                OwnedType::Literal(OwnedLiteral::String(code)) => format!("z.custom<{code}>()"),
                 other => self.schema(other, context, params),
             };
         }
@@ -312,9 +324,15 @@ impl ZodGenerator<'_> {
             (OwnedType::Enum(variants), None) => {
                 self.enum_schema(variants, definition, context, params)
             }
+            // The TypeScript output declares string sets as a same-named `as const` array.
+            (OwnedType::Set(set), None)
+                if !optional && string_values(set.values.as_deref()).is_some() =>
+            {
+                format!("z.enum({})", definition.name)
+            }
             (inner, None) => self.schema(inner, context, params),
         };
-        self.refinements(definition, inner, context, &mut checks);
+        self.refinements(definition, inner, &mut checks);
         let bigint = self.is_bigint(inner, context, 0);
         expression.push_str(&checks.render(bigint));
         if optional {
@@ -359,7 +377,7 @@ impl ZodGenerator<'_> {
         else {
             return String::new();
         };
-        let Some(argument) = annotation.arguments.first() else {
+        let Some(argument) = annotation.type_argument(0) else {
             return String::new();
         };
         if matches!(argument, OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
@@ -385,16 +403,10 @@ impl ZodGenerator<'_> {
     }
 
     /// Adds the validation annotations of a declaration to `checks`.
-    fn refinements(
-        &mut self,
-        definition: &TypeDefinition,
-        body: &OwnedType,
-        context: &str,
-        checks: &mut Checks,
-    ) {
+    fn refinements(&mut self, definition: &TypeDefinition, body: &OwnedType, checks: &mut Checks) {
         let set = matches!(body, OwnedType::Set(set) if set.values.is_none());
         for annotation in &definition.annotations {
-            let value = match annotation.arguments.first() {
+            let value = match annotation.type_argument(0) {
                 Some(OwnedType::Literal(OwnedLiteral::Integer { value, .. })) => value.to_string(),
                 Some(OwnedType::Literal(OwnedLiteral::Float { value, .. })) => value.to_string(),
                 _ => String::new(),
@@ -408,18 +420,10 @@ impl ZodGenerator<'_> {
                 "len" if set => "size",
                 "len" => "length",
                 "match" => {
-                    let pattern = (context == self.module_path)
-                        .then(|| self.patterns.get(&definition.name))
-                        .flatten();
-                    match pattern {
-                        Some(pattern) => checks.add("regex", pattern.clone()),
-                        None => self.problems.push((
-                            XenoDiagSeverity::Warn,
-                            format!(
-                                "the @match pattern of imported type '{}' is not enforced",
-                                definition.name
-                            ),
-                        )),
+                    for argument in &annotation.arguments {
+                        if let AnnotationArgument::Regex(pattern) = argument {
+                            checks.add("regex", pattern.clone());
+                        }
                     }
                     continue;
                 }
@@ -428,6 +432,38 @@ impl ZodGenerator<'_> {
             if !value.is_empty() {
                 checks.add(method, value);
             }
+        }
+    }
+
+    /// Whether the schema of `ty` may accept `undefined`; generic arguments may be optional.
+    fn is_optional(&self, ty: &OwnedType, context: &str, params: &[String], depth: usize) -> bool {
+        match ty {
+            OwnedType::Optional(_) => true,
+            OwnedType::Sum(items) => items
+                .iter()
+                .any(|item| matches!(item, OwnedType::Optional(_))),
+            OwnedType::Named { name, arguments }
+                if arguments.is_empty() && params.contains(name) =>
+            {
+                true
+            }
+            OwnedType::Generic { .. } => true,
+            ty if depth < 32 => match declaration(self.hierarchy, ty, context, params) {
+                Some(TypeDefinition {
+                    module_path: Some(module_path),
+                    body: Some(body),
+                    generic_params,
+                    ..
+                }) => {
+                    let generics: Vec<_> = generic_params
+                        .iter()
+                        .map(|parameter| parameter.name.clone())
+                        .collect();
+                    self.is_optional(body, module_path, &generics, depth + 1)
+                }
+                _ => false,
+            },
+            _ => false,
         }
     }
 
@@ -494,7 +530,10 @@ impl ZodGenerator<'_> {
                 format!("z.tuple([{}])", items.join(", "))
             }
             OwnedType::Set(set) => match (&set.values, &set.element_type) {
-                (Some(values), _) => union(values.iter().map(literal_schema).collect()),
+                (Some(values), _) => match string_values(Some(values)) {
+                    Some(values) => format!("z.enum([{}])", values.join(", ")),
+                    None => union(values.iter().map(literal_schema).collect()),
+                },
                 (None, Some(element)) => {
                     format!("z.set({})", self.schema(element, context, params))
                 }
@@ -542,14 +581,14 @@ impl ZodGenerator<'_> {
         context: &str,
         params: &[String],
     ) -> String {
-        let Some(module_path) = &definition.module_path else {
+        if definition.module_path.is_none() {
             return self.builtin_schema(&definition.name, arguments, context, params);
-        };
+        }
         let arguments = arguments
             .iter()
             .map(|argument| self.schema(argument, context, params))
             .collect();
-        self.reference(module_path, &definition.name, arguments)
+        self.reference(definition, arguments)
     }
 
     fn builtin_schema(
@@ -560,21 +599,7 @@ impl ZodGenerator<'_> {
         params: &[String],
     ) -> String {
         if UTILITIES.contains(&name) {
-            let utility = OwnedType::Named {
-                name: name.to_string(),
-                arguments: arguments.to_vec(),
-            };
-            let mut hierarchy = self.hierarchy.clone();
-            hierarchy.set_current_module(context);
-            return match hierarchy.evaluate_type(&utility) {
-                Ok(OwnedType::Named {
-                    name: evaluated, ..
-                }) if UTILITIES.contains(&evaluated.as_str()) => {
-                    self.problem(format!("cannot evaluate type utility '{name}'"))
-                }
-                Ok(evaluated) => self.schema(&evaluated, context, params),
-                Err(error) => self.problem(error.to_string()),
-            };
+            return self.utility_schema(name, arguments, context, params);
         }
         if let ("Dict", [key, value]) = (name, arguments) {
             return format!(
@@ -593,13 +618,12 @@ impl ZodGenerator<'_> {
             return schema;
         }
         let schema = match name {
-            "string" | "date" | "datetime" | "duration" | "hostname" | "ip" | "ipv4" | "ipv6"
-            | "semver" | "strong_password" | "xml" | "yaml" | "json" | "toml" | "csv" | "tsv" => {
-                "z.string()"
-            }
-            "uuid" => "z.string().uuid()",
-            "email" => "z.string().email()",
-            "url" => "z.string().url()",
+            "string" | "date" | "duration" | "hostname" | "ip" | "ipv4" | "ipv6" | "semver"
+            | "strong_password" | "xml" | "yaml" | "json" | "toml" | "csv" | "tsv" => "z.string()",
+            "datetime" => "z.iso.datetime()",
+            "uuid" => "z.uuid()",
+            "email" => "z.email()",
+            "url" => "z.url()",
             "bool" => "z.boolean()",
             "number" | "f32" | "f64" | "decimal" => "z.number()",
             "bigint" | "integer" => "z.bigint()",
@@ -613,6 +637,134 @@ impl ZodGenerator<'_> {
             _ => return self.problem(format!("type '{name}' has no Zod mapping")),
         };
         schema.to_string()
+    }
+
+    /// Applies Zod's own object method to an object target, otherwise expands the evaluated type.
+    fn utility_schema(
+        &mut self,
+        name: &str,
+        arguments: &[OwnedType],
+        context: &str,
+        params: &[String],
+    ) -> String {
+        let target = arguments.first();
+        let hierarchy = self.hierarchy;
+        if let Some(definition) =
+            target.and_then(|target| declaration(hierarchy, target, context, params))
+        {
+            if !is_tagged(definition) {
+                return self.untagged(definition);
+            }
+        }
+        if let ("Required", [target]) = (name, arguments) {
+            return match target {
+                OwnedType::Optional(inner) => self.schema(inner, context, params),
+                target if self.is_optional(target, context, params, 0) => {
+                    format!("{}.nonoptional()", self.schema(target, context, params))
+                }
+                target => self.schema(target, context, params),
+            };
+        }
+        let mut hierarchy = hierarchy.clone();
+        hierarchy.set_current_module(context);
+        let utility = OwnedType::Named {
+            name: name.to_string(),
+            arguments: arguments.to_vec(),
+        };
+        let evaluated = match hierarchy.evaluate_type(&utility) {
+            Ok(OwnedType::Named {
+                name: evaluated, ..
+            }) if UTILITIES.contains(&evaluated.as_str()) => {
+                return self.problem(format!("cannot evaluate type utility '{name}'"));
+            }
+            Ok(evaluated) => evaluated,
+            Err(error) => return self.problem(error.to_string()),
+        };
+        let method = match (name, arguments) {
+            ("Partial", [_]) => Some(".partial()".to_string()),
+            ("Complete", [_]) => Some(".required()".to_string()),
+            ("Keyof", [_]) => Some(".keyof()".to_string()),
+            ("Pick" | "Omit", [_, keys]) => hierarchy.evaluate_type(keys).ok().and_then(|keys| {
+                let keys = match keys {
+                    OwnedType::Sum(items) => items,
+                    key => vec![key],
+                };
+                let mask = keys
+                    .iter()
+                    .map(|key| match key {
+                        OwnedType::Literal(OwnedLiteral::String(key)) => {
+                            Some(format!("{}: true", typescript_property_name(key)))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(format!(
+                    ".{}({{ {} }})",
+                    name.to_lowercase(),
+                    mask.join(", ")
+                ))
+            }),
+            _ => None,
+        };
+        if let (Some(method), Some(target)) = (method, target) {
+            if self.is_object(target, context, params, 0) {
+                let base = self.schema(target, context, params);
+                // Emitting the target can reveal that it is recursive and typed as `z.ZodType`.
+                if self.is_object(target, context, params, 0) {
+                    return format!("{base}{method}");
+                }
+            }
+        }
+        self.schema(&evaluated, context, params)
+    }
+
+    /// Whether the schema of `ty` is a plain `z.object`, so object methods apply to it.
+    fn is_object(&self, ty: &OwnedType, context: &str, params: &[String], depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let hierarchy = self.hierarchy;
+        let (definition, arguments) = match ty {
+            OwnedType::Struct(_) => return true,
+            OwnedType::Named { name, arguments } if !params.contains(name) => {
+                (hierarchy.get_type_from(Some(context), name), arguments)
+            }
+            OwnedType::Qualified {
+                module_path,
+                name,
+                arguments,
+            } => (
+                hierarchy.get_type_in(module_path.as_deref(), name),
+                arguments,
+            ),
+            _ => return false,
+        };
+        let Some(definition) = definition else {
+            return false;
+        };
+        let Some(module_path) = definition.module_path.as_deref() else {
+            return OBJECT_UTILITIES.contains(&definition.name.as_str())
+                && arguments
+                    .first()
+                    .is_some_and(|target| self.is_object(target, context, params, depth + 1));
+        };
+        let key = (module_path.to_string(), definition.name.clone());
+        let generics: Vec<_> = definition
+            .generic_params
+            .iter()
+            .map(|parameter| parameter.name.clone())
+            .collect();
+        is_tagged(definition)
+            && !self.stack.contains(&key)
+            && !self.recursive.contains(&key)
+            && definition.use_type("TS").is_none()
+            && !definition.annotations.iter().any(|annotation| {
+                matches!(annotation.name.as_str(), "default" | "defaultIfMissing")
+            })
+            && definition
+                .body
+                .as_ref()
+                .is_some_and(|body| self.is_object(body, module_path, &generics, depth + 1))
     }
 
     fn object(&mut self, fields: &[OwnedField], context: &str, params: &[String]) -> String {
@@ -645,7 +797,7 @@ impl ZodGenerator<'_> {
                 .annotations
                 .iter()
                 .find(|annotation| annotation.name == name)
-                .and_then(|annotation| match annotation.arguments.first() {
+                .and_then(|annotation| match annotation.type_argument(0) {
                     Some(OwnedType::Literal(OwnedLiteral::String(value))) => Some(value.clone()),
                     _ => None,
                 })
@@ -835,6 +987,18 @@ fn js_value(value: &OwnedType, bigint: bool) -> Option<String> {
     })
 }
 
+/// Quoted values of a non-empty set made only of string literals.
+fn string_values(values: Option<&[OwnedLiteral]>) -> Option<Vec<String>> {
+    values
+        .filter(|values| !values.is_empty())?
+        .iter()
+        .map(|value| match value {
+            OwnedLiteral::String(value) => Some(typescript_string_literal(value)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn literal_schema(literal: &OwnedLiteral) -> String {
     let value = match literal {
         OwnedLiteral::Integer { value, cast, .. } if value_uses_bigint(value, cast.as_deref()) => {
@@ -940,15 +1104,16 @@ mod tests {
     }
 
     #[test]
-    fn tagged_types_export_a_schema_built_from_private_sub_schemas() {
+    fn pub_types_export_schemas_built_from_tagged_sub_types() {
         let source = concat!(
-            "type Name = string @minlen(1) @maxlen(20) @match(/^[a-z]+$/); ",
-            "type Age = u8 @min(13); ",
-            "type Role = set [\"admin\", \"user\"]; ",
-            "type Shape = enum { Circle: f64, Square: Name } @TS::enum_discriminant(\"type\"); ",
-            "type Level = enum { Low: 1, High: 2 }; ",
-            "type Box<T> = { value: T }; ",
-            "type Pair = [string, ?i32]; ",
+            "type Name = string @minlen(1) @maxlen(20) @match(/^[a-z]+$/) @TS::zod(); ",
+            "type Age = u8 @min(13) @TS::zod(); ",
+            "type Role = set [\"admin\", \"user\"] @TS::zod(); ",
+            "type Shape = enum { Circle: f64, Square: Name } ",
+            "@TS::enum_discriminant(\"type\") @TS::zod(); ",
+            "type Level = enum { Low: 1, High: 2 } @TS::zod(); ",
+            "type Box<T> = { value: T } @TS::zod(); ",
+            "type Pair = [string, ?i32] @TS::zod(); ",
             "pub type User = { name: Name, age: ?Age, roles: Role[], shape: Shape, ",
             "level: Level, tags: Dict<string, u64>, boxed: Box<bool>, pair: Pair } ",
             "@TS::zod(); ",
@@ -962,14 +1127,14 @@ mod tests {
         for expected in [
             "const NameZodSchema = z.string().min(1).max(20).regex(/^[a-z]+$/);\n",
             "const AgeZodSchema = z.number().int().min(13).max(255);\n",
-            "const RoleZodSchema = z.union([z.literal(\"admin\"), z.literal(\"user\")]);\n",
+            "const RoleZodSchema = z.enum(Role);\n",
             concat!(
                 "const ShapeZodSchema = z.union([",
                 "z.object({ type: z.literal(\"Circle\"), value: z.number() }), ",
                 "z.object({ type: z.literal(\"Square\"), value: NameZodSchema })]);\n"
             ),
             "const LevelZodSchema = z.union([z.literal(1), z.literal(2)]);\n",
-            "const BoxZodSchema = <T extends z.ZodTypeAny>(T: T) => z.object({ value: T });\n",
+            "const BoxZodSchema = <T extends z.ZodType>(T: T) => z.object({ value: T });\n",
             concat!(
                 "export const UserZodSchema = z.object({ name: NameZodSchema, ",
                 "age: AgeZodSchema.optional(), roles: z.array(RoleZodSchema), ",
@@ -995,14 +1160,15 @@ mod tests {
     #[test]
     fn defaults_and_merged_bounds() {
         let source = concat!(
-            "type Port = u16 @default(8080); ",
-            "type Flag = ?bool @defaultIfMissing(true); ",
-            "type Maybe = ?string @defaultIfMissing(null); ",
-            "type Tags = ?string[] @defaultIfMissing([\"a\"]); ",
-            "type Options = { debug: ?bool } @defaultIfMissing({ debug: true }); ",
-            "type Big = u64 @min(1) @max(10) @max(20) @default(5); ",
+            "type Port = u16 @default(8080) @TS::zod(); ",
+            "type Flag = ?bool @defaultIfMissing(true) @TS::zod(); ",
+            "type Maybe = ?string @defaultIfMissing(null) @TS::zod(); ",
+            "type Tags = ?string[] @defaultIfMissing([\"a\"]) @TS::zod(); ",
+            "type Options = { debug: ?bool } @defaultIfMissing({ debug: true }) @TS::zod(); ",
+            "type Big = u64 @min(1) @max(10) @max(20) @default(5) @TS::zod(); ",
+            "type Technique = set [\"a\", \"b\"] @default(\"b\") @TS::zod(); ",
             "type Config = { port: Port, flag: Flag, maybe: Maybe, tags: Tags, ",
-            "options: Options, big: Big } @TS::zod();",
+            "options: Options, big: Big, technique: Technique, at: datetime } @TS::zod();",
         );
         let (output, errors) = generate_module(&[("index", source, &[])], "index");
         assert!(errors.is_empty(), "{errors:#?}");
@@ -1016,29 +1182,37 @@ mod tests {
                 ".default(() => ({ debug: true }));\n"
             ),
             "const BigZodSchema = z.bigint().min(1n).max(10n).default(5n);\n",
+            "const TechniqueZodSchema = z.enum(Technique).default(\"b\");\n",
+            "at: z.iso.datetime() });\n",
         ] {
             assert!(output.contains(expected), "missing {expected}\n{output}");
         }
     }
 
     #[test]
-    fn tagged_sub_types_are_exported_and_reused() {
+    fn only_pub_types_export_their_schema() {
         let source = concat!(
-            "type Address = { city: string } @TS::zod(); ",
+            "pub type Address = { city: string } @TS::zod(); ",
             "type User = { home: Address, work: ?Address } @TS::zod();",
         );
         let (output, errors) = generate_module(&[("index", source, &[])], "index");
         assert!(errors.is_empty(), "{errors:#?}");
-        assert!(output.contains(concat!(
-            "export const AddressZodSchema = z.object({ city: z.string() });\n",
-            "export const UserZodSchema = z.object({ home: AddressZodSchema, ",
-            "work: AddressZodSchema.optional() });\n"
-        )));
+        assert!(
+            output.contains(concat!(
+                "export const AddressZodSchema = z.object({ city: z.string() });\n",
+                "const UserZodSchema = z.object({ home: AddressZodSchema, ",
+                "work: AddressZodSchema.optional() });\n"
+            )),
+            "{output}"
+        );
     }
 
     #[test]
     fn recursive_types_use_lazy_schemas_with_an_explicit_type() {
-        let source = "type Tree = { children: Tree[], parent: ?Node } @TS::zod(); type Node = { tree: Tree };";
+        let source = concat!(
+            "pub type Tree = { children: Tree[], parent: ?Node } @TS::zod(); ",
+            "type Node = { tree: Tree } @TS::zod();",
+        );
         let (output, errors) = generate_module(&[("index", source, &[])], "index");
         assert!(errors.is_empty(), "{errors:#?}");
         assert!(
@@ -1058,34 +1232,141 @@ mod tests {
     }
 
     #[test]
-    fn imported_schemas_are_imported_when_tagged_and_generated_otherwise() {
+    fn imported_schemas_are_imported_from_their_declaring_module() {
         let shared = concat!(
             "pub type Id = string @TS::zod(); ",
-            "pub type Point = { x: f64 }; ",
-            "pub type Code = string @match(/^[A-Z]+$/);",
+            "pub type Code = string @match(/^[A-Z]+$/) @TS::zod(); ",
+            "pub type Technique = set [\"a\", \"b\"] @TS::zod();",
         );
-        let index = "pub type Item = { id: Id, at: Point, code: Code } @TS::zod();";
-        let imports: &[(&str, &[&str])] = &[("shared", &["Id", "Point", "Code"])];
+        let index = "pub type Item = { id: Id, code: Code, technique: Technique } @TS::zod();";
+        let imports: &[(&str, &[&str])] = &[("shared", &["Id", "Code", "Technique"])];
+        let modules = [
+            ("shared", shared, &[] as Imports),
+            ("index", index, imports),
+        ];
+
+        let (output, errors) = generate_module(&modules, "index");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            output.contains(concat!(
+                "import z from \"zod\";\n",
+                "import { IdZodSchema, CodeZodSchema, TechniqueZodSchema } from \"./shared\";\n"
+            )),
+            "{output}"
+        );
+        assert!(
+            output.contains(concat!(
+                "export const ItemZodSchema = z.object({ id: IdZodSchema, ",
+                "code: CodeZodSchema, technique: TechniqueZodSchema });\n"
+            )),
+            "{output}"
+        );
+        assert_eq!(output.matches("ZodSchema = ").count(), 1, "{output}");
+
+        let (output, errors) = generate_module(&modules, "shared");
+        assert!(errors.is_empty(), "{errors:#?}");
+        for expected in [
+            "export const IdZodSchema = z.string();\n",
+            "export const CodeZodSchema = z.string().regex(/^[A-Z]+$/);\n",
+            "export const TechniqueZodSchema = z.enum(Technique);\n",
+        ] {
+            assert!(output.contains(expected), "missing {expected}\n{output}");
+        }
+    }
+
+    #[test]
+    fn untagged_dependencies_are_errors() {
+        let shared = "pub type Point = { x: f64 };";
+        let index = concat!(
+            "type Local = string; ",
+            "pub type Item = { a: Point, b: Point, c: Local } @TS::zod();",
+        );
+        let imports: &[(&str, &[&str])] = &[("shared", &["Point"])];
         let (output, errors) = generate_module(
             &[("shared", shared, &[]), ("index", index, imports)],
             "index",
         );
-        assert!(
-            output.contains("import z from \"zod\";\nimport { IdZodSchema } from \"./shared\";\n"),
-            "{output}"
+        let messages: Vec<_> = errors.iter().map(|error| error.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "Zod schema for 'Item': dependency 'Point' (module 'shared') is not tagged with @TS::zod()",
+                "Zod schema for 'Item': dependency 'Local' is not tagged with @TS::zod()",
+            ],
         );
-        assert!(!output.contains("const IdZodSchema"), "{output}");
         assert!(
-            output.contains("const PointZodSchema = z.object({ x: z.number() });\n"),
-            "{output}"
+            errors
+                .iter()
+                .all(|error| error.severity == XenoDiagSeverity::Err),
+            "{errors:#?}"
         );
-        assert!(
-            output.contains("const CodeZodSchema = z.string();\n"),
-            "{output}"
+        assert!(!output.contains("PointZodSchema"), "{output}");
+    }
+
+    #[test]
+    fn object_utilities_use_zod_object_methods() {
+        let shared = "pub type Point = { x: f64, y: ?f64 } @TS::zod();";
+        let index = concat!(
+            "pub type Patch = Partial<Point> @TS::zod(); ",
+            "type Only = Pick<Point, \"x\"> @TS::zod(); ",
+            "type Rest = Omit<Point, \"x\"> @TS::zod(); ",
+            "type Full = Complete<Patch> @TS::zod(); ",
+            "type Keys = Keyof<Point> @TS::zod(); ",
+            "type Defaulted = { a: string } @default({ a: \"a\" }) @TS::zod(); ",
+            "type Expanded = Partial<Defaulted> @TS::zod();",
         );
-        assert_eq!(errors.len(), 1, "{errors:#?}");
-        assert_eq!(errors[0].severity, XenoDiagSeverity::Warn);
-        assert!(errors[0].message.contains("@match"), "{errors:#?}");
+        let imports: &[(&str, &[&str])] = &[("shared", &["Point"])];
+        let (output, errors) = generate_module(
+            &[("shared", shared, &[]), ("index", index, imports)],
+            "index",
+        );
+        assert!(errors.is_empty(), "{errors:#?}");
+        for expected in [
+            "import { PointZodSchema } from \"./shared\";\n",
+            "export const PatchZodSchema = PointZodSchema.partial();\n",
+            "const OnlyZodSchema = PointZodSchema.pick({ x: true });\n",
+            "const RestZodSchema = PointZodSchema.omit({ x: true });\n",
+            "const FullZodSchema = PatchZodSchema.required();\n",
+            "const KeysZodSchema = PointZodSchema.keyof();\n",
+            // `.default()` wraps the object, so the utility is expanded instead.
+            "const ExpandedZodSchema = z.object({ a: z.string().optional() });\n",
+        ] {
+            assert!(output.contains(expected), "missing {expected}\n{output}");
+        }
+    }
+
+    #[test]
+    fn required_removes_optionality() {
+        let source = concat!(
+            "type Name = string @TS::zod(); ",
+            "type MaybeName = ?string @TS::zod(); ",
+            "pub type A = Required<?Name> @TS::zod(); ",
+            "pub type B = Required<MaybeName> @TS::zod(); ",
+            "pub type C = Required<Name> @TS::zod();",
+        );
+        let (output, errors) = generate_module(&[("index", source, &[])], "index");
+        assert!(errors.is_empty(), "{errors:#?}");
+        for expected in [
+            "export const AZodSchema = NameZodSchema;\n",
+            "export const BZodSchema = MaybeNameZodSchema.nonoptional();\n",
+            "export const CZodSchema = NameZodSchema;\n",
+        ] {
+            assert!(output.contains(expected), "missing {expected}\n{output}");
+        }
+    }
+
+    #[test]
+    fn untagged_utility_targets_are_errors() {
+        let source = concat!(
+            "type Point = { x: f64 }; ",
+            "pub type Patch = Partial<Point> @TS::zod();",
+        );
+        let (_, errors) = generate_module(&[("index", source, &[])], "index");
+        let messages: Vec<_> = errors.iter().map(|error| error.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["Zod schema for 'Patch': dependency 'Point' is not tagged with @TS::zod()"],
+        );
     }
 
     #[test]

@@ -1769,8 +1769,7 @@ impl PydanticGenerator {
     fn field_alias(&self, ty: &OwnedType) -> Option<&str> {
         match self
             .type_annotation(ty, "pydantic::alias")?
-            .arguments
-            .first()?
+            .type_argument(0)?
         {
             OwnedType::Literal(OwnedLiteral::String(alias)) => Some(alias),
             _ => None,
@@ -1786,7 +1785,7 @@ impl PydanticGenerator {
     fn has_non_null_default(&self, ty: &OwnedType) -> bool {
         self.default_annotation(ty)
             .filter(|annotation| annotation.name == "default")
-            .and_then(|annotation| annotation.arguments.first())
+            .and_then(|annotation| annotation.type_argument(0))
             .is_some_and(|value| {
                 !matches!(value,
                 OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
@@ -1812,7 +1811,7 @@ impl PydanticGenerator {
         if let OwnedType::Optional(inner) = ty {
             return self.default_value(inner, depth + 1);
         }
-        let value = self.default_annotation(ty)?.arguments.first()?;
+        let value = self.default_annotation(ty)?.type_argument(0)?;
         match value {
             OwnedType::Struct(fields) => match self.model_class(ty, depth) {
                 Some(model) if fields.is_empty() => Some(("default_factory", model)),

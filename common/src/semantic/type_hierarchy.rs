@@ -80,11 +80,29 @@ impl TypeDeclarationInfo {
     }
 }
 
-/// A declaration annotation with its type arguments; other arguments are omitted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclarationAnnotation {
     pub name: String,
-    pub arguments: Vec<OwnedType>,
+    /// All arguments in source order.
+    pub arguments: Vec<AnnotationArgument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AnnotationArgument {
+    Type(OwnedType),
+    /// The literal as written, including the `/` delimiters.
+    Regex(String),
+    Annotation(DeclarationAnnotation),
+}
+
+impl DeclarationAnnotation {
+    /// The argument at `index` when it is a type or literal.
+    pub fn type_argument(&self, index: usize) -> Option<&OwnedType> {
+        match self.arguments.get(index)? {
+            AnnotationArgument::Type(ty) => Some(ty),
+            _ => None,
+        }
+    }
 }
 
 pub fn declaration_annotations(
@@ -93,18 +111,25 @@ pub fn declaration_annotations(
 ) -> Vec<DeclarationAnnotation> {
     annotations
         .iter()
-        .map(|annotation| DeclarationAnnotation {
-            name: annotation.ident.text(source).to_string(),
-            arguments: annotation
-                .params
-                .iter()
-                .filter_map(|param| match param {
-                    Expr::Type(ty) => Some(type_to_owned_type(ty, source)),
-                    _ => None,
-                })
-                .collect(),
-        })
+        .map(|annotation| declaration_annotation(annotation, source))
         .collect()
+}
+
+fn declaration_annotation(annotation: &Annotation, source: &str) -> DeclarationAnnotation {
+    DeclarationAnnotation {
+        name: annotation.ident.text(source).to_string(),
+        arguments: annotation
+            .params
+            .iter()
+            .map(|param| match param {
+                Expr::Type(ty) => AnnotationArgument::Type(type_to_owned_type(ty, source)),
+                Expr::Regex(token) => AnnotationArgument::Regex(token.text(source).to_string()),
+                Expr::Annotation(nested) => {
+                    AnnotationArgument::Annotation(declaration_annotation(nested, source))
+                }
+            })
+            .collect(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -464,8 +489,7 @@ impl TypeDefinition {
         self.annotations
             .iter()
             .find(|annotation| annotation.name == name)?
-            .arguments
-            .first()
+            .type_argument(0)
     }
 }
 
@@ -3139,6 +3163,38 @@ mod tests {
         STRING_LITERAL_SUM,
         STRUCT,
     };
+
+    #[test]
+    fn declaration_annotations_keep_every_argument_in_order() {
+        let source = "type A = string @outer(1, /^a$/, @inner(/b/, \"c\"));";
+        let tokens = crate::lexer::Lexer::tokenize(source).expect("source must lex");
+        let (ast, diagnostics) = crate::parser::Parser::parse(&tokens, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let crate::parser::Declaration::Type { ty, .. } = &ast[0] else {
+            panic!("expected a type declaration");
+        };
+
+        let annotations = declaration_annotations(&ty.1, source);
+        let integer = |value: &OwnedType| matches!(value, OwnedType::Literal(OwnedLiteral::Integer { value, .. }) if *value == 1.into());
+        assert_eq!(annotations[0].name, "outer");
+        assert!(annotations[0].type_argument(0).is_some_and(integer));
+        assert_eq!(annotations[0].type_argument(1), None);
+        assert_eq!(
+            annotations[0].arguments[1..],
+            [
+                AnnotationArgument::Regex("/^a$/".to_string()),
+                AnnotationArgument::Annotation(DeclarationAnnotation {
+                    name: "inner".to_string(),
+                    arguments: vec![
+                        AnnotationArgument::Regex("/b/".to_string()),
+                        AnnotationArgument::Type(OwnedType::Literal(OwnedLiteral::String(
+                            "c".to_string()
+                        ))),
+                    ],
+                }),
+            ]
+        );
+    }
 
     #[test]
     fn integer_literals_are_assignable_when_their_values_fit_the_target() {

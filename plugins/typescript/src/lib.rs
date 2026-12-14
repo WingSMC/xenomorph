@@ -310,14 +310,10 @@ impl<'src> AnalyzerListener<'src> for TsGenerator {
             &self.source,
             &self.module_path,
             &self.type_hierarchy,
-            &self.imported_types,
             errors,
         );
         // Re-exports use `export ... from`, so only names local declarations reference need an import.
-        let mut used = referenced_type_names(ast, &self.source);
-        if let Some(zod) = &zod {
-            used.extend(zod.type_names.iter().map(String::as_str));
-        }
+        let used = referenced_type_names(ast, &self.source);
         let mut imports: Vec<_> = self.imported_types.iter().collect();
         imports.sort_by_key(|(left, _)| *left);
         for (import_path, names) in imports {
