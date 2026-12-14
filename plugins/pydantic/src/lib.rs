@@ -2456,7 +2456,10 @@ impl<'src> AnalyzerListener<'src> for PydanticGenerator {
         for (module, names) in modules {
             let path = python_import_path(&self.module_path, module, self.package.as_deref());
             for name in names {
-                imports.reserve(name);
+                imports
+                    .locals
+                    .entry(name.clone())
+                    .or_insert_with(|| Some((path.clone(), name.clone())));
                 imports
                     .modules
                     .entry(path.clone())

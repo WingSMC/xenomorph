@@ -56,6 +56,29 @@ fn generate(source: &str) -> String {
 }
 
 #[test]
+fn imported_types_are_not_realiased_when_referenced_again() {
+    let (mut generator, ast) = generator_for("pub type A = { k: TopK };");
+    let scope = ScopeInfo {
+        module_path: "test".into(),
+        abs_path: PathBuf::new(),
+        own_types: vec!["A".into()],
+        imported_types: HashMap::from([("defaults".into(), vec!["TopK".into()])]),
+        import_selections: HashMap::new(),
+        builtin_types: HashSet::new(),
+        known_annotations: HashSet::new(),
+        type_hierarchy: generator.type_hierarchy.clone(),
+        annotations: HashMap::new(),
+    };
+    generator.on_before_module(&scope);
+    assert_eq!(generator.symbol(".defaults", "TopK"), "TopK");
+    let mut errors = Vec::new();
+    generator.on_before_ast(&ast, &mut errors);
+    let output = generator.render_file();
+    assert!(output.contains("from .defaults import TopK\n"), "{output}");
+    assert!(!output.contains("TopK_2"), "{output}");
+}
+
+#[test]
 fn unions_dedupe_members_that_map_to_the_same_python_type() {
     let output = generate("pub type A = |string|string|bool|\"x\"|\"x\";");
     let line = output

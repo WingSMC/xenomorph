@@ -887,10 +887,10 @@ fn lsp_metadata_survives_generator_library_release() {
         ],
     );
     let plugins = load_plugins(&config, PluginMode::Analysis).unwrap();
-    assert!(!plugins[0].is_loaded() && !plugins[2].is_loaded());
+    assert!(!plugins[2].is_loaded());
     assert!(
-        plugins[1].is_loaded() && plugins[3].is_loaded(),
-        "File mapping analyzers must remain loaded."
+        plugins[0].is_loaded() && plugins[1].is_loaded() && plugins[3].is_loaded(),
+        "Plugins with analyzers must remain loaded."
     );
     assert!(plugins[0]
         .description
@@ -902,6 +902,11 @@ fn lsp_metadata_survives_generator_library_release() {
         .metadata
         .annotations
         .contains_key("java::Data"));
+    assert!(plugins[2]
+        .description
+        .metadata
+        .annotations
+        .contains_key("json_schema::usetype"));
     let registry = XenoRegistry::with_config(config, false).unwrap();
     let diagnostics = registry.load_module_from_source(
         &workspace.0.join("index.xen"),
