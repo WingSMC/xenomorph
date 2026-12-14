@@ -118,6 +118,11 @@ member's fields in member order. A field present in several members is
 required unless every member marks it optional. The class does not extend its
 members, so a `B` value is not assignable to an `A` reference in Java.
 
+A member class is generated only when something needs it: the entry module
+exports it, or another declaration references it outside an intersection
+(for example as a field type). A struct reached only as a member of flattened
+intersections gets no class of its own.
+
 ## Literal sets and literal sums
 
 A prefilled set (`type Kind = set ["a", "b"];`, `type Small = set<u8> [1, 2];`)

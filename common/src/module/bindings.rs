@@ -8,6 +8,9 @@ use super::ModuleSummary;
 use crate::parser::Declaration;
 use crate::TokenData;
 
+/// `(module path, declaration name)` pairs.
+pub(super) type DeclarationKeys = HashSet<(String, String)>;
+
 #[derive(Clone, Default)]
 pub struct ImportBinding {
     pub module: String,
@@ -120,21 +123,41 @@ pub(crate) fn in_scope(
     result
 }
 
-pub(super) fn reachable(
+pub(super) fn reachable(index: &HashMap<String, ModuleSummary>, entry: &str) -> DeclarationKeys {
+    let (mut reachable, intersection_only) = reachability(index, entry);
+    reachable.extend(intersection_only);
+    reachable
+}
+
+/// Splits the declarations reachable from the entry exports into those
+/// something needs as a type of its own, and those reached only as direct
+/// intersection members (whose own dependencies are still needed).
+pub(super) fn reachability(
     index: &HashMap<String, ModuleSummary>,
     entry: &str,
-) -> HashSet<(String, String)> {
-    let mut pending = exported_declarations(index, entry);
-    let mut seen = HashSet::new();
+) -> (DeclarationKeys, DeclarationKeys) {
+    let mut pending: Vec<_> = exported_declarations(index, entry)
+        .into_iter()
+        .map(|declaration| (declaration, true))
+        .collect();
+    let mut needed = HashSet::new();
+    let mut members = HashSet::new();
     let mut scopes: HashMap<String, Vec<DeclarationInfo>> = HashMap::new();
-    while let Some(declaration) = pending.pop() {
-        if !seen.insert((declaration.module_path.clone(), declaration.name.clone())) {
+    while let Some((declaration, is_needed)) = pending.pop() {
+        let key = (declaration.module_path.clone(), declaration.name.clone());
+        let first_visit = if is_needed {
+            needed.insert(key)
+        } else {
+            !needed.contains(&key) && members.insert(key)
+        };
+        if !first_visit {
             continue;
         }
         if let Some(summary) = index.get(&declaration.module_path) {
             let scope = scopes
                 .entry(declaration.module_path.clone())
                 .or_insert_with(|| in_scope(index, &declaration.module_path));
+            let intersection_members = summary.intersection_members.get(&declaration.name);
             for name in summary
                 .dependencies
                 .get(&declaration.name)
@@ -142,12 +165,14 @@ pub(super) fn reachable(
                 .flatten()
             {
                 if let Some(d) = scope.iter().find(|d| &d.name == name) {
-                    pending.push(d.clone());
+                    let member = intersection_members.is_some_and(|m| m.contains(name));
+                    pending.push((d.clone(), !member));
                 }
             }
         }
     }
-    seen
+    members.retain(|key| !needed.contains(key));
+    (needed, members)
 }
 
 pub(crate) fn import_bindings(ast: &[Declaration], source: &str) -> Vec<ImportBinding> {

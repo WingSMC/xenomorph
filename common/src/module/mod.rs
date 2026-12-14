@@ -61,6 +61,7 @@ struct UpdateScope {
     owners: BTreeMap<String, BTreeSet<String>>,
     static_types: HashSet<String>,
     reachable: HashSet<(String, String)>,
+    intersection_only: Arc<HashSet<(String, String)>>,
 }
 
 /// Information about a single module (one .xen file).
@@ -304,6 +305,8 @@ impl ModuleData {
 pub struct ModuleSummary {
     pub bindings: Vec<bindings::ImportBinding>,
     pub dependencies: HashMap<String, HashSet<String>>,
+    /// Subset of `dependencies` referenced only as direct intersection members.
+    pub intersection_members: HashMap<String, HashSet<String>>,
     pub abs_path: PathBuf,
     pub imports: Vec<ModulePath>,
     pub declarations: HashMap<String, DeclarationInfo>,
@@ -324,6 +327,20 @@ impl ModuleSummary {
                     Declaration::Type { name, .. } => Some((
                         name.text(module.borrow_source()).into(),
                         crate::semantic::declaration_dependencies(d, module.borrow_source()),
+                    )),
+                    _ => None,
+                })
+                .collect(),
+            intersection_members: module
+                .borrow_ast()
+                .iter()
+                .filter_map(|d| match d {
+                    Declaration::Type { name, .. } => Some((
+                        name.text(module.borrow_source()).into(),
+                        crate::semantic::intersection_member_dependencies(
+                            d,
+                            module.borrow_source(),
+                        ),
                     )),
                     _ => None,
                 })
@@ -905,7 +922,8 @@ impl XenoRegistry {
     }
     fn update_scope(&self) -> UpdateScope {
         let index = self.index.read().unwrap();
-        let reachable = bindings::reachable(&index, &self.entry);
+        let (mut reachable, intersection_only) = bindings::reachability(&index, &self.entry);
+        reachable.extend(intersection_only.iter().cloned());
         let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (path, module) in index.iter() {
             for name in module.declarations.keys() {
@@ -921,6 +939,7 @@ impl XenoRegistry {
             owners,
             static_types: self.metadata.types.keys().cloned().collect(),
             reachable,
+            intersection_only: Arc::new(intersection_only),
         }
     }
     fn update_collisions(&self, module: &mut ModuleData, path: &str, scope: &UpdateScope) {
@@ -1082,6 +1101,7 @@ impl XenoRegistry {
         let index = self.index.read().unwrap();
         let mut hierarchy = self.hierarchy.read().unwrap().clone();
         hierarchy.set_current_module(path);
+        hierarchy.set_intersection_only(Arc::clone(&update.intersection_only));
         let scope = crate::semantic::ScopeInfo {
             import_selections: bindings::import_selections(&index, path),
             module_path: path.into(),
@@ -1562,6 +1582,7 @@ mod tests {
                             m.borrow_source(),
                         ),
                         dependencies: HashMap::new(),
+                        intersection_members: HashMap::new(),
                         abs_path: m.abs_path.clone(),
                         imports: m.imports.clone(),
                         declarations: m.declarations.clone(),
@@ -2848,6 +2869,40 @@ mod update_tests {
                 ("other".into(), "Used".into())
             ])
         );
+        fs::remove_dir_all(&registry.root).unwrap();
+    }
+
+    #[test]
+    fn declarations_reached_only_as_intersection_members_are_separated() {
+        let registry = registry();
+        fs::write(
+            registry.root.join("other.xen"),
+            "pub type Inner = { x: string }; pub type Base = { inner: Inner }; pub type Mixin = { y: string }; pub type Arg = { z: bool }; pub type Box<T> = { value: T }; pub type Deep = { d: u8 }; pub type Middle = &Deep&Box<Arg>;",
+        )
+        .unwrap();
+        let errors = registry.load_module_from_source(
+            &registry.root.join("index.xen"),
+            "import other::{Base, Mixin, Middle}; pub type Root = &Base&Mixin&Middle; pub type Holder = { m: Mixin };"
+                .into(),
+        );
+        assert!(
+            !errors.iter().any(|d| d.severity == XenoDiagSeverity::Err),
+            "{errors:?}"
+        );
+        let (needed, members) =
+            super::bindings::reachability(&registry.index.read().unwrap(), &registry.entry);
+        assert_eq!(
+            members,
+            HashSet::from([
+                ("other".into(), "Base".into()),
+                ("other".into(), "Middle".into()),
+                ("other".into(), "Deep".into()),
+                ("other".into(), "Box".into()),
+            ])
+        );
+        for name in ["Inner", "Mixin", "Arg"] {
+            assert!(needed.contains(&("other".into(), name.into())), "{name}");
+        }
         fs::remove_dir_all(&registry.root).unwrap();
     }
 

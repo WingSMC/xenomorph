@@ -547,6 +547,9 @@ pub struct TypeHierarchy {
     #[serde(default)]
     module_bindings: Arc<HashMap<String, HashMap<String, Vec<String>>>>,
     current_module: Option<String>,
+    /// Declarations not exported and referenced only as intersection members.
+    #[serde(default)]
+    intersection_only: Arc<HashSet<(String, String)>>,
 }
 
 mod arc_named_map {
@@ -961,6 +964,49 @@ impl TypeHierarchy {
             .values()
             .filter(|definition| definition.module_path.is_some())
             .map(Arc::as_ref)
+    }
+
+    pub fn set_intersection_only(&mut self, declarations: Arc<HashSet<(String, String)>>) {
+        self.intersection_only = declarations;
+    }
+
+    /// Whether a generator can omit `definition` because it is not exported,
+    /// is referenced only as an intersection member, and every intersection
+    /// listing it satisfies `flattens` (the generator copies its fields).
+    pub fn is_flattened_member(
+        &self,
+        definition: &TypeDefinition,
+        flattens: impl Fn(&TypeDefinition) -> bool,
+    ) -> bool {
+        let Some(module_path) = &definition.module_path else {
+            return false;
+        };
+        if !self
+            .intersection_only
+            .contains(&(module_path.clone(), definition.name.clone()))
+        {
+            return false;
+        }
+        self.declarations().all(|owner| {
+            let Some(OwnedType::Intersection(members)) = &owner.body else {
+                return true;
+            };
+            let context = owner.module_path.as_deref();
+            let lists_definition = members.iter().any(|member| {
+                let resolved = match member {
+                    OwnedType::Named { name, .. } => self.get_type_from(context, name),
+                    OwnedType::Qualified {
+                        module_path, name, ..
+                    } => self.get_type_in(module_path.as_deref(), name),
+                    _ => None,
+                };
+                resolved.is_some_and(|resolved| {
+                    resolved.module_path == definition.module_path
+                        && resolved.name == definition.name
+                })
+            });
+            !lists_definition || flattens(owner)
+        })
     }
 
     pub fn get_trait(&self, name: &str) -> Option<&OwnedTrait> {

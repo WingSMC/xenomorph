@@ -487,6 +487,13 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
                 if use_type_override(&t.1, NAME, &self.source).is_some() {
                     continue;
                 }
+                if self
+                    .type_hierarchy
+                    .get_type(type_name)
+                    .is_some_and(|definition| self.is_flattened_member(definition))
+                {
+                    continue;
+                }
                 if self.intersects_struct_with_dict(&t.0) {
                     errors.push(XenoDiagnostic {
                         tags: vec![],
@@ -958,6 +965,14 @@ impl JavaGenerator {
             }
             _ => false,
         }
+    }
+
+    /// A class whose fields every referencing intersection already copies.
+    fn is_flattened_member(&self, definition: &TypeDefinition) -> bool {
+        self.generates_class(definition)
+            && self
+                .type_hierarchy
+                .is_flattened_member(definition, |owner| self.generates_class(owner))
     }
 
     /// Maps each class-backed declaration to the marker interfaces of the
@@ -3349,6 +3364,40 @@ mod tests {
         assert!(abc.contains("private String a;"));
         assert!(abc.contains("private Integer b;"));
         assert!(abc.contains("    private Boolean c;"));
+    }
+
+    #[test]
+    fn intersection_only_members_do_not_generate_classes() {
+        let source = "type A = { a: string }; type B = { b: i32 }; type AB = &A&B; type Kept = { k: bool }; type X = { x: u8 }; type Y = { y: u8 }; type Choice = |X|Y; type Odd = &Kept&Choice;";
+        let ast = parse(source);
+        let mut generator = generator_with_declarations(&ast, source);
+        generator
+            .type_hierarchy
+            .set_intersection_only(std::sync::Arc::new(std::collections::HashSet::from([
+                ("test".to_string(), "A".to_string()),
+                ("test".to_string(), "B".to_string()),
+                ("test".to_string(), "Kept".to_string()),
+            ])));
+
+        generator.on_before_ast(&ast, &mut Vec::new());
+
+        let names: Vec<_> = generator
+            .files
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert!(
+            names.contains(&"AB") && names.contains(&"Kept"),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"A") && !names.contains(&"B"), "{names:?}");
+        let ab = &generator
+            .files
+            .iter()
+            .find(|(name, _)| name == "AB")
+            .unwrap()
+            .1;
+        assert!(ab.contains("private String a;") && ab.contains("private Integer b;"));
     }
 
     #[test]

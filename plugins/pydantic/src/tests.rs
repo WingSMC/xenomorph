@@ -564,6 +564,24 @@ fn struct_utilities_and_intersections_become_models() {
 }
 
 #[test]
+fn intersection_only_members_remain_inherited_models() {
+    let (output, _) = generate_with(
+        "type Base = { id: i32 }; type Mixin = { name: string }; pub type Root = &Base&Mixin;",
+        |generator| {
+            generator
+                .type_hierarchy
+                .set_intersection_only(std::sync::Arc::new(HashSet::from([
+                    ("test".to_string(), "Base".to_string()),
+                    ("test".to_string(), "Mixin".to_string()),
+                ])));
+        },
+    );
+    assert!(output.contains("class Base(BaseModel):"), "{output}");
+    assert!(output.contains("class Mixin(BaseModel):"), "{output}");
+    assert!(output.contains("class Root(Base, Mixin):\n"), "{output}");
+}
+
+#[test]
 fn intersections_inherit_from_every_model_member() {
     let output = generate(concat!(
         "type ModelA = { id: i32 }; type ModelB = { name: string }; ",

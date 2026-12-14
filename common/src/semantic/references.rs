@@ -119,6 +119,42 @@ pub fn declaration_dependencies(declaration: &Declaration, source: &str) -> Hash
         .collect()
 }
 
+/// Dependencies a declaration references only as direct members of its
+/// intersection body, so generators that flatten intersections need only
+/// their fields.
+pub fn intersection_member_dependencies(
+    declaration: &Declaration,
+    source: &str,
+) -> HashSet<String> {
+    let Declaration::Type {
+        ty: (Type::Intersection(members), _),
+        ..
+    } = declaration
+    else {
+        return HashSet::new();
+    };
+    let member_tokens: Vec<_> = members
+        .iter()
+        .filter_map(|member| match member {
+            SimpleType::Identifier(token, _) => Some(*token),
+            _ => None,
+        })
+        .collect();
+    let references = declaration_references(declaration, source);
+    let mut dependencies: HashSet<String> = references
+        .iter()
+        .filter(|token| member_tokens.iter().any(|m| m.start == token.start))
+        .map(|token| token.text(source).into())
+        .collect();
+    for token in references
+        .iter()
+        .filter(|token| member_tokens.iter().all(|m| m.start != token.start))
+    {
+        dependencies.remove(token.text(source));
+    }
+    dependencies
+}
+
 /// Type references and import selections with declaration-local generics excluded.
 pub fn collect_static_type_references(
     ast: &[Declaration],
