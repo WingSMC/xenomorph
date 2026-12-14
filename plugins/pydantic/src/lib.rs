@@ -2276,18 +2276,7 @@ impl PydanticGenerator {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            OwnedType::Set(set) => match (&set.values, &set.element_type) {
-                (Some(values), _) if values.is_empty() => self.symbol("typing", "Never"),
-                (Some(values), _) => self.render_union(
-                    &values
-                        .iter()
-                        .cloned()
-                        .map(OwnedType::Literal)
-                        .collect::<Vec<_>>(),
-                ),
-                (None, Some(element)) => format!("set[{}]", self.render(element)),
-                (None, None) => self.symbol("typing", "Any"),
-            },
+            OwnedType::Set(set) => format!("set[{}]", self.render(&set.element_type)),
             OwnedType::Sum(items) => self.render_union(items),
             OwnedType::Struct(_) | OwnedType::Enum(_) => {
                 self.report(

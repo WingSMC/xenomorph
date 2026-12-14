@@ -255,14 +255,7 @@ fn visit_type(
                 visit_simple_type(roles, ty, type_parameters, source);
             }
         }
-        Type::Set(set) => {
-            if let Some(element_type) = &set.element_type {
-                visit_simple_type(roles, element_type, type_parameters, source);
-            }
-            for literal in set.values.as_deref().unwrap_or_default() {
-                visit_literal(roles, literal, type_parameters, source);
-            }
-        }
+        Type::Set(set) => visit_simple_type(roles, &set.element_type, type_parameters, source),
         Type::Struct(fields) => {
             for (name, ty, _) in fields {
                 roles.insert(

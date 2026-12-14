@@ -54,14 +54,7 @@ pub fn validate(source: &str, ast: &[Declaration]) -> Result<(), String> {
                     simple(s)?
                 }
             }
-            Type::Set(s) => {
-                if let Some(e) = &s.element_type {
-                    simple(e)?
-                }
-                for l in s.values.as_deref().unwrap_or_default() {
-                    literal(l)?
-                }
-            }
+            Type::Set(s) => simple(&s.element_type)?,
         }
         Ok(())
     }
@@ -123,15 +116,7 @@ pub fn source_tokens(ast: &[Declaration]) -> Vec<TokenData> {
             Type::Set(set) => {
                 out.push(set.keyword);
                 out.push(set.last_token);
-                if let Some(e) = &set.element_type {
-                    simple(e, out)
-                }
-                for l in set.values.as_deref().unwrap_or_default() {
-                    out.push(l.token());
-                    if let Some(c) = l.cast_target() {
-                        out.push(c)
-                    }
-                }
+                simple(&set.element_type, out)
             }
         }
     }

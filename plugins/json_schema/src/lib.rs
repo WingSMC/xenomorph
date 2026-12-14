@@ -538,24 +538,11 @@ impl JsonSchemaGenerator {
                     "maxItems": count,
                 })
             }
-            OwnedType::Set(set) => {
-                if let Some(values) = &set.values {
-                    return literal_set_schema(
-                        set.element_type
-                            .as_deref()
-                            .map(|element| self.owned_type_to_schema(element)),
-                        values.iter().map(owned_literal_to_json).collect(),
-                    );
-                }
-                json!({
-                    "type": "array",
-                    "uniqueItems": true,
-                    "items": set
-                        .element_type
-                        .as_deref()
-                        .map_or_else(|| json!({}), |element| self.owned_type_to_schema(element)),
-                })
-            }
+            OwnedType::Set(set) => json!({
+                "type": "array",
+                "uniqueItems": true,
+                "items": self.owned_type_to_schema(&set.element_type),
+            }),
             OwnedType::Struct(fields) => {
                 let mut properties = Map::new();
                 let mut required = Vec::new();
@@ -654,21 +641,10 @@ impl JsonSchemaGenerator {
     }
 
     fn set_to_schema(&self, set: &SetType, context: &mut SchemaContext<'_, '_>) -> Value {
-        if let Some(values) = &set.values {
-            let element = set
-                .element_type
-                .as_ref()
-                .map(|element| self.simple_type_to_schema(element, context));
-            return literal_set_schema(element, values.iter().map(literal_to_json).collect());
-        }
-        let items = set.element_type.as_ref().map_or_else(
-            || json!({}),
-            |element| self.simple_type_to_schema(element, context),
-        );
         json!({
             "type": "array",
             "uniqueItems": true,
-            "items": items,
+            "items": self.simple_type_to_schema(&set.element_type, context),
         })
     }
 
@@ -1130,37 +1106,6 @@ fn unique_schemas(schemas: impl Iterator<Item = Value>) -> Vec<Value> {
     unique
 }
 
-/// A prefilled set is a value type accepting exactly its literals. The
-/// element schema (or the literals' shared JSON type) keeps its constraints.
-fn literal_set_schema(element: Option<Value>, values: Vec<Value>) -> Value {
-    let mut schema = match element {
-        Some(Value::Object(schema)) => schema,
-        _ => {
-            let mut schema = Map::new();
-            let mut types = values.iter().map(|value| match value {
-                Value::String(_) => "string",
-                Value::Bool(_) => "boolean",
-                Value::Number(number) if number.is_i64() || number.is_u64() => "integer",
-                Value::Number(_) => "number",
-                _ => "",
-            });
-            if let Some(first) = types.next() {
-                let common = types.try_fold(first, |common, ty| match (common, ty) {
-                    (left, right) if left == right => Some(left),
-                    ("integer", "number") | ("number", "integer") => Some("number"),
-                    _ => None,
-                });
-                if let Some(common) = common.filter(|common| !common.is_empty()) {
-                    schema.insert("type".to_string(), json!(common));
-                }
-            }
-            schema
-        }
-    };
-    schema.insert("enum".to_string(), Value::Array(values));
-    Value::Object(schema)
-}
-
 fn literal_to_json(lit: &Literal) -> Value {
     match lit {
         Literal::Int(integer) => exact_json_number(&integer.value),
@@ -1396,27 +1341,15 @@ mod tests {
     }
 
     #[test]
-    fn literal_sets_are_scalar_enums_and_plain_sets_stay_arrays() {
+    fn sets_are_unique_arrays() {
         let defs = generate_defs(
-            "type Kind = set [\"a\", \"b\"]; type Small = set<u8> [1, 2]; type Tags = set<string>; type S = { kind: Kind, kinds: Kind[] };",
+            "type Kind = |\"a\"|\"b\"; type Tags = set<string>; type Kinds = set<Kind>;",
         );
 
-        assert_eq!(defs["Kind"]["type"], json!("string"));
-        assert_eq!(defs["Kind"]["enum"], json!(["a", "b"]));
-        assert!(defs["Kind"].get("items").is_none());
-        assert_eq!(defs["Small"]["type"], json!("integer"));
-        assert_eq!(defs["Small"]["maximum"], json!(255));
-        assert_eq!(defs["Small"]["enum"], json!([1, 2]));
         assert_eq!(defs["Tags"]["type"], json!("array"));
         assert_eq!(defs["Tags"]["uniqueItems"], json!(true));
-        assert_eq!(
-            defs["S"]["properties"]["kind"]["$ref"],
-            json!("#/$defs/Kind")
-        );
-        assert_eq!(
-            defs["S"]["properties"]["kinds"]["items"]["$ref"],
-            json!("#/$defs/Kind")
-        );
+        assert_eq!(defs["Tags"]["items"]["type"], json!("string"));
+        assert_eq!(defs["Kinds"]["items"]["$ref"], json!("#/$defs/Kind"));
     }
 
     #[test]

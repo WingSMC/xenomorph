@@ -90,20 +90,10 @@ impl<'a> Unfolder<'a> {
             }
             OwnedType::Literal(literal) => literal.display_name(),
             OwnedType::Tuple(items) => format!("[{}]", list(self, items)),
-            OwnedType::Set(set) => {
-                let element = set
-                    .element_type
-                    .as_deref()
-                    .map(|element| {
-                        format!("<{}>", self.render(element, module, params, depth, indent))
-                    })
-                    .unwrap_or_default();
-                let values = set.values.as_ref().map_or_else(String::new, |values| {
-                    let values = values.iter().map(|value| value.display_name());
-                    format!("[{}]", values.collect::<Vec<_>>().join(", "))
-                });
-                format!("set{element}{values}")
-            }
+            OwnedType::Set(set) => format!(
+                "set<{}>",
+                self.render(&set.element_type, module, params, depth, indent)
+            ),
             OwnedType::Struct(fields) => self.fields("", fields, module, params, depth, indent),
             OwnedType::Enum(fields) => self.fields("enum ", fields, module, params, depth, indent),
             OwnedType::Sum(items) => self.members("|", items, module, params, depth, indent),
@@ -363,10 +353,7 @@ fn find_arguments_in_type(ty: &Type, target: &TokenData, source: &str) -> Option
         Type::Tuple(items) | Type::Sum(items) | Type::Intersection(items) => items
             .iter()
             .find_map(|simple| find_arguments_in_simple_type(simple, target, source)),
-        Type::Set(set) => set
-            .element_type
-            .as_ref()
-            .and_then(|element| find_arguments_in_simple_type(element, target, source)),
+        Type::Set(set) => find_arguments_in_simple_type(&set.element_type, target, source),
         Type::Struct(fields) | Type::Enum(fields) => fields
             .iter()
             .find_map(|(_, simple, _)| find_arguments_in_simple_type(simple, target, source)),
@@ -428,24 +415,10 @@ fn format_type(ty: &Type, substitutions: &HashMap<&str, &str>, source: &str) -> 
             "[{}]",
             format_simple_types(items, substitutions, ", ", source)
         ),
-        Type::Set(set) => {
-            let element = set
-                .element_type
-                .as_ref()
-                .map(|element| format!("<{}>", format_simple_type(element, substitutions, source)))
-                .unwrap_or_default();
-            let values = set.values.as_ref().map_or_else(String::new, |values| {
-                format!(
-                    "[{}]",
-                    values
-                        .iter()
-                        .map(|literal| literal.source_text(source))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            });
-            format!("set{element}{values}")
-        }
+        Type::Set(set) => format!(
+            "set<{}>",
+            format_simple_type(&set.element_type, substitutions, source)
+        ),
         Type::Struct(fields) => format_fields("", fields, substitutions, source),
         Type::Enum(fields) => format_fields("enum ", fields, substitutions, source),
         Type::Sum(items) => format!(

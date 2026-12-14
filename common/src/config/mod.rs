@@ -80,6 +80,9 @@ pub struct FormatterConfig {
 
     #[serde(default)]
     pub line_ending: LineEnding,
+
+    #[serde(default = "default_sort_imports")]
+    pub sort_imports: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,6 +168,9 @@ fn default_indent_width() -> usize {
 }
 fn default_max_line_length() -> usize {
     80
+}
+fn default_sort_imports() -> bool {
+    true
 }
 fn default_plugins_path() -> String {
     "".to_string()
@@ -272,6 +278,7 @@ impl Default for FormatterConfig {
             indent_width: default_indent_width(),
             max_line_length: default_max_line_length(),
             line_ending: LineEnding::default(),
+            sort_imports: default_sort_imports(),
         }
     }
 }
@@ -554,6 +561,7 @@ mod tests {
         assert_eq!(config.formatter.indent_width, 4);
         assert_eq!(config.formatter.max_line_length, 80);
         assert_eq!(config.formatter.line_ending, LineEnding::Lf);
+        assert!(config.formatter.sort_imports);
     }
 
     #[test]
@@ -605,10 +613,11 @@ mod tests {
     #[test]
     fn formatter_deserializes_all_options() {
         let config: Config = toml::from_str(
-            "[formatter]\nindent_kind = \"tab\"\nindent_width = 8\nmax_line_length = 120\nline_ending = \"crlf\"\n",
+            "[formatter]\nindent_kind = \"tab\"\nindent_width = 8\nmax_line_length = 120\nline_ending = \"crlf\"\nsort_imports = false\n",
         )
         .expect("formatter options should deserialize");
 
+        assert!(!config.formatter.sort_imports);
         assert_eq!(config.formatter.indent_kind, IndentKind::Tab);
         assert_eq!(config.formatter.indent_width, 8);
         assert_eq!(config.formatter.max_line_length, 120);

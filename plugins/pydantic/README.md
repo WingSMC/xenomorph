@@ -192,7 +192,7 @@ field of that type, including through optional types, alias chains, and
 imported or flattened fields:
 
 ```xen
-pub type SignalType = set ["input", "output", "other", "keyword"]
+pub type SignalType = |"input" | "output" | "other" | "keyword"
     @default("input")
     @pydantic::alias("type");
 pub type SignalInformation = { var_type: SignalType };
@@ -240,7 +240,7 @@ produce a generation error instead of silently replacing a field.
 | `any`                                   | `Any`                                            |
 | `null`                                  | `None`                                           |
 | `T[]`, `set<T>`, `[A, B]`, `Dict<K, V>` | `list[T]`, `set[T]`, `tuple[A, B]`, `dict[K, V]` |
-| Literals and `set ["a", "b"]`           | `Literal[...]`                                   |
+| Literals and `\|"a"\|"b"`               | `Literal[...]`                                   |
 | `\|A\|B`                                | `A \| B`                                         |
 
 ### Native validators

@@ -101,8 +101,8 @@ pub mod parser {
         format!("[{},]", items.join(", "))
     }
 
-    pub fn set(items: &[&str]) -> String {
-        format!("set {}", tuple(items))
+    pub fn set(element: &str) -> String {
+        format!("set<{element}>")
     }
 
     pub fn sum(items: &[&str]) -> String {
@@ -177,7 +177,7 @@ pub mod parser {
         [
             type_decl("EmptyTuple", &tuple(&[])),
             type_decl("Tuple", &tuple(&[IDENTIFIER, STRING])),
-            type_decl("Set", &set(&[INTEGER, FLOAT])),
+            type_decl("Set", &set(IDENTIFIER)),
             type_decl("EmptyStruct", &struct_type(&[])),
             type_decl("Struct", &struct_type(&fields)),
             type_decl("Enum", &enum_type(&variants)),

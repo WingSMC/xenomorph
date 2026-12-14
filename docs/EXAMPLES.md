@@ -53,22 +53,17 @@ type Events = EventTuple[] @minlen(1);
 
 ## Sets
 
-A set declaration needs an element type in angle brackets, a literal prefill in
-square brackets, or both. Prefill members require commas. A trailing comma is
-allowed. Duplicate literal values produce semantic errors; they are not silently
-removed.
+A set declaration needs an element type in angle brackets. Use `@default` to
+prefill it and a literal sum to restrict its elements.
 
 ```xen
 type InterfaceName = string;
 type Interfaces = set<InterfaceName>;
-type KnownInterfaces = set ["axles", "service-request"];
-type SmallIntegers = set<u8> [1, 2, 3,];
-type EmptyInterfaces = set<InterfaceName> [];
+type KnownInterface = |"axles" | "service-request";
+type KnownInterfaces = set<KnownInterface> @default(["axles"]);
+type SmallIntegers = set<u8> @default([1, 2, 3]);
 ```
 
-A prefill accepts literals rather than type identifiers.
-
-<!-- TODO: set operations -->
 
 ## Structs & Enums
 

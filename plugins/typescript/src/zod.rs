@@ -26,6 +26,7 @@ use super::{
     typescript_property_name,
     typescript_string_literal,
     value_uses_bigint,
+    AS_VALUE_ANNOTATION,
     DEFAULT_ENUM_DISCRIMINANT,
     DEFAULT_ENUM_VALUE,
 };
@@ -324,11 +325,11 @@ impl ZodGenerator<'_> {
             (OwnedType::Enum(variants), None) => {
                 self.enum_schema(variants, definition, context, params)
             }
-            // The TypeScript output declares string sets as a same-named `as const` array.
-            (OwnedType::Set(set), None)
-                if !optional && string_values(set.values.as_deref()).is_some() =>
+            // `@TS::as_value` declares the sum as a same-named `as const` array.
+            (OwnedType::Sum(_) | OwnedType::Intersection(_), None)
+                if self.literal_values(inner, context).is_some() =>
             {
-                format!("z.enum({})", definition.name)
+                self.literal_sum_schema(definition, inner, context)
             }
             (inner, None) => self.schema(inner, context, params),
         };
@@ -340,6 +341,36 @@ impl ZodGenerator<'_> {
         }
         expression.push_str(&self.default(definition, bigint));
         expression
+    }
+
+    fn literal_values(&self, ty: &OwnedType, context: &str) -> Option<Vec<OwnedLiteral>> {
+        let mut hierarchy = self.hierarchy.clone();
+        hierarchy.set_current_module(context);
+        hierarchy.literal_values(ty)
+    }
+
+    fn literal_sum_schema(
+        &mut self,
+        definition: &TypeDefinition,
+        body: &OwnedType,
+        context: &str,
+    ) -> String {
+        if !definition
+            .annotations
+            .iter()
+            .any(|annotation| annotation.name == AS_VALUE_ANNOTATION)
+        {
+            return self.problem(format!(
+                "literal sum '{}' is not tagged with @{AS_VALUE_ANNOTATION}",
+                definition.name
+            ));
+        }
+        let values = self.literal_values(body, context).unwrap_or_default();
+        match values.is_empty() {
+            true => "z.never()".to_string(),
+            false if string_values(&values).is_some() => format!("z.enum({})", definition.name),
+            false => format!("z.literal({})", definition.name),
+        }
     }
 
     /// The base schema and bounds of a sized builtin, so annotations can tighten the bounds.
@@ -385,7 +416,17 @@ impl ZodGenerator<'_> {
             // A missing value already parses as `undefined`, which is how TypeScript models `?T`.
             return String::new();
         }
+        let set = matches!(
+            definition.body.as_ref().map(|body| match body {
+                OwnedType::Optional(inner) => inner.as_ref(),
+                body => body,
+            }),
+            Some(OwnedType::Set(_))
+        );
         match (js_value(argument, bigint), argument) {
+            (Some(value), OwnedType::Tuple(_)) if set => {
+                format!(".default(() => new Set({value}))")
+            }
             (Some(value), OwnedType::Struct(_)) => format!(".default(() => ({value}))"),
             (Some(value), OwnedType::Tuple(_)) => format!(".default(() => {value})"),
             (Some(value), _) => format!(".default({value})"),
@@ -404,7 +445,7 @@ impl ZodGenerator<'_> {
 
     /// Adds the validation annotations of a declaration to `checks`.
     fn refinements(&mut self, definition: &TypeDefinition, body: &OwnedType, checks: &mut Checks) {
-        let set = matches!(body, OwnedType::Set(set) if set.values.is_none());
+        let set = matches!(body, OwnedType::Set(_));
         for annotation in &definition.annotations {
             let value = match annotation.type_argument(0) {
                 Some(OwnedType::Literal(OwnedLiteral::Integer { value, .. })) => value.to_string(),
@@ -529,16 +570,9 @@ impl ZodGenerator<'_> {
                     .collect();
                 format!("z.tuple([{}])", items.join(", "))
             }
-            OwnedType::Set(set) => match (&set.values, &set.element_type) {
-                (Some(values), _) => match string_values(Some(values)) {
-                    Some(values) => format!("z.enum([{}])", values.join(", ")),
-                    None => union(values.iter().map(literal_schema).collect()),
-                },
-                (None, Some(element)) => {
-                    format!("z.set({})", self.schema(element, context, params))
-                }
-                (None, None) => "z.never()".to_string(),
-            },
+            OwnedType::Set(set) => {
+                format!("z.set({})", self.schema(&set.element_type, context, params))
+            }
             OwnedType::Struct(fields) => self.object(fields, context, params),
             OwnedType::Enum(variants) => self.variants_schema(
                 variants,
@@ -987,10 +1021,9 @@ fn js_value(value: &OwnedType, bigint: bool) -> Option<String> {
     })
 }
 
-/// Quoted values of a non-empty set made only of string literals.
-fn string_values(values: Option<&[OwnedLiteral]>) -> Option<Vec<String>> {
+/// Quoted values of literals that are all strings.
+fn string_values(values: &[OwnedLiteral]) -> Option<Vec<String>> {
     values
-        .filter(|values| !values.is_empty())?
         .iter()
         .map(|value| match value {
             OwnedLiteral::String(value) => Some(typescript_string_literal(value)),
@@ -1108,7 +1141,7 @@ mod tests {
         let source = concat!(
             "type Name = string @minlen(1) @maxlen(20) @match(/^[a-z]+$/) @TS::zod(); ",
             "type Age = u8 @min(13) @TS::zod(); ",
-            "type Role = set [\"admin\", \"user\"] @TS::zod(); ",
+            "type Role = |\"admin\" | \"user\" @TS::as_value @TS::zod(); ",
             "type Shape = enum { Circle: f64, Square: Name } ",
             "@TS::enum_discriminant(\"type\") @TS::zod(); ",
             "type Level = enum { Low: 1, High: 2 } @TS::zod(); ",
@@ -1158,6 +1191,31 @@ mod tests {
     }
 
     #[test]
+    fn literal_sums_need_as_value_for_zod() {
+        let source = concat!(
+            "pub type VttReleaseTypeName = | \"RT8\" | \"RT6_2\" | \"Dev\" @TS::as_value @TS::zod; ",
+            "pub type CriterionReleaseType = | VttReleaseTypeName | \"Common\" @TS::as_value @TS::zod; ",
+            "pub type Level = | 1 | 2 @TS::as_value @TS::zod; ",
+            "pub type Plain = | \"a\" | \"b\" @TS::zod;",
+        );
+        let (output, errors) = generate_module(&[("index", source, &[])], "index");
+        for expected in [
+            "export const VttReleaseTypeNameZodSchema = z.enum(VttReleaseTypeName);\n",
+            "export const CriterionReleaseTypeZodSchema = z.enum(CriterionReleaseType);\n",
+            "export const LevelZodSchema = z.literal(Level);\n",
+        ] {
+            assert!(output.contains(expected), "missing {expected}\n{output}");
+        }
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("literal sum 'Plain' is not tagged with @TS::as_value"),
+            "{errors:#?}"
+        );
+    }
+
+    #[test]
     fn defaults_and_merged_bounds() {
         let source = concat!(
             "type Port = u16 @default(8080) @TS::zod(); ",
@@ -1166,9 +1224,10 @@ mod tests {
             "type Tags = ?string[] @defaultIfMissing([\"a\"]) @TS::zod(); ",
             "type Options = { debug: ?bool } @defaultIfMissing({ debug: true }) @TS::zod(); ",
             "type Big = u64 @min(1) @max(10) @max(20) @default(5) @TS::zod(); ",
-            "type Technique = set [\"a\", \"b\"] @default(\"b\") @TS::zod(); ",
+            "type Technique = |\"a\" | \"b\" @TS::as_value @default(\"b\") @TS::zod(); ",
+            "type Picked = set<Technique> @default([\"a\"]) @TS::zod(); ",
             "type Config = { port: Port, flag: Flag, maybe: Maybe, tags: Tags, ",
-            "options: Options, big: Big, technique: Technique, at: datetime } @TS::zod();",
+            "options: Options, big: Big, technique: Technique, picked: Picked, at: datetime } @TS::zod();",
         );
         let (output, errors) = generate_module(&[("index", source, &[])], "index");
         assert!(errors.is_empty(), "{errors:#?}");
@@ -1183,6 +1242,7 @@ mod tests {
             ),
             "const BigZodSchema = z.bigint().min(1n).max(10n).default(5n);\n",
             "const TechniqueZodSchema = z.enum(Technique).default(\"b\");\n",
+            "const PickedZodSchema = z.set(TechniqueZodSchema).default(() => new Set([\"a\"]));\n",
             "at: z.iso.datetime() });\n",
         ] {
             assert!(output.contains(expected), "missing {expected}\n{output}");
@@ -1236,7 +1296,7 @@ mod tests {
         let shared = concat!(
             "pub type Id = string @TS::zod(); ",
             "pub type Code = string @match(/^[A-Z]+$/) @TS::zod(); ",
-            "pub type Technique = set [\"a\", \"b\"] @TS::zod();",
+            "pub type Technique = |\"a\" | \"b\" @TS::as_value @TS::zod();",
         );
         let index = "pub type Item = { id: Id, code: Code, technique: Technique } @TS::zod();";
         let imports: &[(&str, &[&str])] = &[("shared", &["Id", "Code", "Technique"])];

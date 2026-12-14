@@ -2896,7 +2896,7 @@ mod tests {
             "type Example = [u64, u64[]];",
             "type Example = | u64 | string;",
             "type Example = & u64 & number;",
-            "type Example = set<u64> [1 as u64];",
+            "type Example = set<u64> @default([1 as u64]);",
             "type Example = { value: Dict<string, u64[]> };",
             "type Example = enum { value: u64 };",
             "type Example = u64 @min(1 as u64);",

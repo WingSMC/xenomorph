@@ -17,6 +17,7 @@ use crate::parser::{
     Declaration,
     Parser,
 };
+use crate::TokenData;
 
 #[derive(Clone, Copy, Debug)]
 struct FormatToken {
@@ -108,6 +109,19 @@ fn format_with_syntax(
     config: &FormatterConfig,
     range: Option<std::ops::Range<usize>>,
 ) -> String {
+    // Range formatting maps lines back to the original text, so it keeps import order.
+    if config.sort_imports && range.is_none() {
+        if let Some(sorted) = sorted_imports(source, tokens, ast) {
+            if let Ok(tokens) = Lexer::tokenize(&sorted) {
+                let (ast, _) = Parser::parse(&tokens, &sorted);
+                let config = FormatterConfig {
+                    sort_imports: false,
+                    ..config.clone()
+                };
+                return format_with_syntax(&sorted, &tokens, &ast, &config, None);
+            }
+        }
+    }
     let original_source = source;
     let output_ending = output_line_ending(source, config.line_ending);
     let fmt_tokens = format_tokens(source, tokens);
@@ -166,6 +180,100 @@ fn format_with_syntax(
     let formatted = convert_line_endings(&formatted, output_ending);
     let formatted = restore_custom_blocks(original_source, tokens, formatted);
     select_formatted_range(original_source, tokens, &breaks, formatted, range)
+}
+
+struct ImportSlot {
+    start: usize,
+    end: usize,
+    key: String,
+    text: String,
+}
+
+/// Sorts the names of each import and every run of imports that only whitespace
+/// without a blank line separates. `None` when nothing moves.
+fn sorted_imports(source: &str, tokens: &[Token], ast: &[Declaration]) -> Option<String> {
+    let mut imports = Vec::new();
+    for declaration in ast {
+        let Declaration::Import {
+            public,
+            path,
+            names,
+            location,
+            ..
+        } = declaration
+        else {
+            continue;
+        };
+        let start = (*public).unwrap_or(*location).start as usize;
+        let index = tokens.partition_point(|(_, token)| token.start < location.end);
+        let end = match tokens.get(index) {
+            Some((TokenVariant::Semicolon, semicolon)) => semicolon.end as usize,
+            _ => return None,
+        };
+        imports.push(ImportSlot {
+            start,
+            end,
+            key: path.join("::").to_lowercase(),
+            text: sorted_import_names(source, start, end, names),
+        });
+    }
+
+    let mut order: Vec<usize> = (0..imports.len()).collect();
+    let mut group_start = 0;
+    for index in 1..=imports.len() {
+        let separated = index == imports.len() || {
+            let gap = &source[imports[index - 1].end..imports[index].start];
+            !gap.trim().is_empty() || gap.matches('\n').count() > 1
+        };
+        if separated {
+            order[group_start..index].sort_by(|left, right| {
+                (&imports[*left].key, left).cmp(&(&imports[*right].key, right))
+            });
+            group_start = index;
+        }
+    }
+
+    let mut sorted = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for (slot, import) in order.iter().map(|index| &imports[*index]).enumerate() {
+        sorted.push_str(&source[cursor..imports[slot].start]);
+        sorted.push_str(&import.text);
+        cursor = imports[slot].end;
+    }
+    sorted.push_str(&source[cursor..]);
+    (sorted != source).then_some(sorted)
+}
+
+/// The import text with its selected names sorted. Lists with comments keep their order.
+fn sorted_import_names(source: &str, start: usize, end: usize, names: &[TokenData]) -> String {
+    let text = &source[start..end];
+    let (Some(first), Some(last)) = (names.first(), names.last()) else {
+        return text.into();
+    };
+    let separators: Vec<_> = names
+        .windows(2)
+        .map(|pair| &source[pair[0].end as usize..pair[1].start as usize])
+        .collect();
+    let leading = source[start..first.start as usize]
+        .rsplit_once('{')
+        .is_some_and(|(_, inner)| inner.trim().is_empty());
+    let trailing = source[last.end as usize..end]
+        .split_once('}')
+        .is_some_and(|(inner, _)| matches!(inner.trim(), "" | ","));
+    if !leading || !trailing || separators.iter().any(|separator| separator.trim() != ",") {
+        return text.into();
+    }
+    let mut sorted: Vec<_> = names.iter().map(|name| name.text(source)).collect();
+    sorted.sort_by_key(|name| (name.to_lowercase(), *name));
+    let mut result = source[start..first.start as usize].to_string();
+    for (index, name) in sorted.iter().enumerate() {
+        if index > 0 {
+            result.push_str(separators[index - 1]);
+        }
+        result.push_str(name);
+    }
+    result.push_str(&source[last.end as usize..end]);
+    result
 }
 
 fn select_formatted_range(
@@ -384,8 +492,7 @@ fn structural_breaks(
                 indent_width,
                 max_line_length,
                 indent_width,
-            ) && core_variant != TokenVariant::Set
-            {
+            ) {
                 if let Some(generic_open) = (core_start..core_end)
                     .find(|candidate| tokens[*candidate].variant == TokenVariant::Lt)
                 {
@@ -608,8 +715,6 @@ fn core_collection_opener(
         TokenVariant::LCurly | TokenVariant::LBracket => Some(core_start),
         TokenVariant::Enum => (core_start + 1..core_end)
             .find(|candidate| tokens[*candidate].variant == TokenVariant::LCurly),
-        TokenVariant::Set => (core_start + 1..core_end)
-            .find(|candidate| tokens[*candidate].variant == TokenVariant::LBracket),
         _ => None,
     }
 }
@@ -1095,9 +1200,54 @@ mod tests {
     #[test]
     fn formats_wildcard_imports_without_changing_the_selection() {
         let source = "  import models::*;\n   pub import folder::models::*;";
-        let expected = "import models::*;\npub import folder::models::*;";
+        let expected = "pub import folder::models::*;\nimport models::*;";
         assert_eq!(format_xenomorph(source, &formatter(80)), expected);
         assert_eq!(format_xenomorph(expected, &formatter(80)), expected);
+    }
+
+    #[test]
+    fn sorts_imports_and_their_names_within_blank_line_groups() {
+        let source = concat!(
+            "import zeta::{Gamma, alpha, Beta};\n",
+            "pub import alpha::models::{\n    Second,\n    First,\n};\n",
+            "\n",
+            "import delta::*;\n",
+            "// keep\n",
+            "import beta::B;\n",
+            "import alpha::A;\n",
+            "type T = string;\n",
+        );
+        let expected = concat!(
+            "pub import alpha::models::{\n    First,\n    Second,\n};\n",
+            "import zeta::{alpha, Beta, Gamma};\n",
+            "\n",
+            "import delta::*;\n",
+            "// keep\n",
+            "import alpha::A;\n",
+            "import beta::B;\n",
+            "type T = string;\n",
+        );
+        assert_eq!(format_xenomorph(source, &formatter(80)), expected);
+        assert_eq!(format_xenomorph(expected, &formatter(80)), expected);
+
+        let tokens = Lexer::tokenize(source).unwrap();
+        let (ast, _) = Parser::parse(&tokens, source);
+        assert_eq!(
+            format_xenomorph_with_syntax(source, &tokens, &ast, &formatter(80)),
+            expected
+        );
+
+        let config = FormatterConfig {
+            sort_imports: false,
+            ..formatter(80)
+        };
+        assert_eq!(format_xenomorph(source, &config), source);
+    }
+
+    #[test]
+    fn import_lists_with_comments_keep_their_order() {
+        let source = "import models::{\n    // reason\n    B,\n    A,\n};";
+        assert_eq!(format_xenomorph(source, &formatter(80)), source);
     }
 
     #[test]
@@ -1210,6 +1360,7 @@ mod tests {
             indent_width: 4,
             max_line_length: 80,
             line_ending: LineEnding::Crlf,
+            sort_imports: true,
         };
 
         assert_eq!(

@@ -120,6 +120,11 @@ pub fn build_rc_schema(plugins: &[LoadedPlugin]) -> Value {
                         "description": "Line ending emitted by the formatter. Auto preserves the first line ending found in the source.",
                         "enum": ["lf", "crlf", "auto"],
                         "default": defaults.formatter.line_ending
+                    },
+                    "sort_imports": {
+                        "type": "boolean",
+                        "description": "Sort the names of each import and blank-line separated runs of imports alphabetically.",
+                        "default": defaults.formatter.sort_imports
                     }
                 },
                 "additionalProperties": false

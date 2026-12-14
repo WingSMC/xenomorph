@@ -549,8 +549,7 @@ fn parses_every_composite_type_case() {
     assert!(matches!(
         type_declaration(&ast[2], &text).1,
         Type::Set(set)
-            if set.element_type.is_none()
-                && set.values.as_ref().is_some_and(|values| values.len() == 2)
+            if matches!(&set.element_type, SimpleType::Identifier(_, None))
     ));
     assert!(
         matches!(type_declaration(&ast[3], &text).1, Type::Struct(fields) if fields.is_empty())
@@ -570,40 +569,16 @@ fn parses_every_composite_type_case() {
 }
 
 #[test]
-fn parses_typed_inferred_and_prefilled_sets() {
-    let text = "type Open = set<string>; type Inferred = set [\"a\", \"b\"]; type Typed = set<string> [\"a\", \"b\"]; type Empty = set<string> [];";
+fn parses_typed_sets() {
+    let text = "type Open = set<string>;";
     let tokens = Lexer::tokenize(text).expect("set types must lex");
     let (ast, diagnostics) = parse(&tokens, text);
 
     assert_no_errors(&diagnostics);
-    assert_eq!(ast.len(), 4);
+    assert_eq!(ast.len(), 1);
     assert!(matches!(type_declaration(&ast[0], text).1, Type::Set(set)
-        if matches!(&set.element_type, Some(SimpleType::Identifier(name, None)) if name.text(text) == "string")
-            && set.values.is_none()));
-    assert!(matches!(type_declaration(&ast[1], text).1, Type::Set(set)
-        if set.element_type.is_none()
-            && set.values.as_ref().is_some_and(|values| values.len() == 2)));
-    assert!(matches!(type_declaration(&ast[2], text).1, Type::Set(set)
-        if set.element_type.is_some()
-            && set.values.as_ref().is_some_and(|values| values.len() == 2)));
-    assert!(matches!(type_declaration(&ast[3], text).1, Type::Set(set)
-        if set.element_type.is_some()
-            && set.values.as_ref().is_some_and(Vec::is_empty)));
-}
-
-#[test]
-fn set_prefills_reject_non_literals() {
-    let text = "type Bad = set<string> [\"a\", string, \"b\"]; type After = string;";
-    let tokens = Lexer::tokenize(text).expect("invalid set prefill must still lex");
-    let (ast, diagnostics) = parse(&tokens, text);
-
-    assert_eq!(ast.len(), 1, "the following declaration must survive");
-    assert_eq!(type_declaration(&ast[0], text).0, "After");
-    assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.severity == XenoDiagSeverity::Err
-            && diagnostic.message.contains("only literals")
-            && diagnostic.location.text(text) == "string"
-    }));
+        if matches!(&set.element_type, SimpleType::Identifier(name, None) if name.text(text) == "string")
+            && set.last_token.text(text) == ">"));
 }
 
 #[test]

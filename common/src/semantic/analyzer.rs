@@ -21,6 +21,7 @@ use crate::plugins::LoadedPlugin;
 use crate::semantic::annotation_validator::AnnotationValidator;
 use crate::semantic::if_validator::IfChainValidator;
 use crate::semantic::intersection_validator::IntersectionValidator;
+use crate::semantic::literal_sum_validator::LiteralSumValidator;
 use crate::semantic::name_validator::NameValidator;
 use crate::semantic::{
     GenericParameterInfo,
@@ -514,6 +515,7 @@ impl Analyzer {
         let mut listeners: Vec<Box<dyn AnalyzerListener<'_> + '_>> = vec![
             Box::new(NameValidator::new(scope, source)),
             Box::new(IntersectionValidator::new(scope, source)),
+            Box::new(LiteralSumValidator::new(scope, source)),
             Box::new(AnnotationValidator::new(scope, source)),
             Box::new(IfChainValidator::new(source)),
         ];
@@ -846,12 +848,7 @@ fn walk_type_expr<'src>(ls: &mut Listeners<'src>, ty: &Type, errors: &mut Vec<Xe
             for l in ls.iter_mut() {
                 l.on_before_set(set, errors);
             }
-            if let Some(element_type) = &set.element_type {
-                walk_simple_type(ls, element_type, errors);
-            }
-            for literal in set.values.as_deref().unwrap_or_default() {
-                walk_simple_type(ls, &SimpleType::Literal(literal.clone()), errors);
-            }
+            walk_simple_type(ls, &set.element_type, errors);
             for l in ls.iter_mut() {
                 l.on_after_set(set, errors);
             }

@@ -1,9 +1,9 @@
 # Java plugin
 
 The Java plugin generates one Lombok DTO per Xenomorph struct or tuple and one
-Java enum per Xenomorph enum, literal set, or literal sum. Sums of struct
-declarations generate marker interfaces. Homogeneous literal tuples and boolean
-literal sets produce array constants in `Xenomorph.java` instead of tuple DTOs.
+Java enum per Xenomorph enum or literal sum. Sums of struct declarations
+generate marker interfaces. Homogeneous literal tuples produce array constants
+in `Xenomorph.java` instead of tuple DTOs.
 
 ## Configure the generator
 
@@ -123,10 +123,9 @@ exports it, or another declaration references it outside an intersection
 (for example as a field type). A struct reached only as a member of flattened
 intersections gets no class of its own.
 
-## Literal sets and literal sums
+## Literal sums
 
-A prefilled set (`type Kind = set ["a", "b"];`, `type Small = set<u8> [1, 2];`)
-or a sum of literals of one kind (`type Mode = |"on"|"off";`) is a value type.
+A sum of literals of one kind (`type Kind = |"a"|"b";`) is a value type.
 It generates a Java enum, and fields of that type use the enum (`Kind`,
 `List<Kind>`):
 
@@ -151,13 +150,13 @@ public enum Kind {
 - Numeric enums store `int`, `long`, `float`, `double`, `BigInteger`, or
   `BigDecimal`. Gson always writes enums as strings, so numeric enums carry a
   nested `@JsonAdapter` `GsonAdapter` that reads and writes JSON numbers.
-- Boolean literal sets keep an array constant in `Xenomorph.java`, and fields
-  use `Boolean`. Literal sums of mixed kinds map to `Object`.
-- A sum whose members are literals or other literal sets and literal sums
+- Literal sums of mixed kinds map to `Object`.
+- A sum whose members are literals or other literal sums
   (`type Stored = |Technique|Placeholder;`) generates one enum that holds
   all their values, without duplicates. Java enums cannot extend each other,
   so `Stored` and `Technique` are unrelated Java types.
-- Sets without a prefill, such as `set<string>`, stay `Set<String>`.
+- Sets such as `set<string>` stay `Set<String>`. A `@default([...])` on a set
+  initializes the field with a `HashSet`.
 
 ## Sums of structs
 

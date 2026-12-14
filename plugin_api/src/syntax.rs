@@ -89,12 +89,7 @@ pub enum Type {
 
     /** e.g. [Type1, Type2, Type3] */
     Tuple(Vec<SimpleType>),
-    /**
-    A unique collection with an optional element type and optional constant prefill.
-
-    e.g. `set<string>`, `set ["Blue", "Red"]`, or
-    `set<string> ["Blue", "Red"]`.
-    */
+    /** A unique collection, e.g. `set<string>`. */
     Set(SetType),
 
     /** e.g. { field1: Type1, field2: Type2 } */
@@ -115,12 +110,9 @@ pub enum Type {
 pub struct SetType {
     /// The `set` keyword, retained for diagnostics and source navigation.
     pub keyword: TokenData,
-    /// An explicit element type from `set<T>`.
-    pub element_type: Option<SimpleType>,
-    /// A literal-only prefill. `None` means no prefill; `Some([])` is an
-    /// explicitly empty prefill.
-    pub values: Option<Vec<Literal>>,
-    /// The closing `>` or `]`, or the keyword when parsing cannot advance.
+    /// The element type from `set<T>`.
+    pub element_type: SimpleType,
+    /// The closing `>`.
     pub last_token: TokenData,
 }
 
@@ -493,12 +485,7 @@ impl Declaration {
                 Type::Set(s) => {
                     range(&mut s.keyword, d);
                     range(&mut s.last_token, d);
-                    if let Some(e) = &mut s.element_type {
-                        simple(e, d)
-                    }
-                    for l in s.values.as_deref_mut().unwrap_or_default() {
-                        literal(l, d)
-                    }
+                    simple(&mut s.element_type, d)
                 }
             }
         }

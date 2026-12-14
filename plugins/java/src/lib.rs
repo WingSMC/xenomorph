@@ -38,7 +38,6 @@ use xenomorph_common::semantic::{
     FileTypeValidator,
     OwnedField,
     OwnedLiteral,
-    OwnedSet,
     OwnedType,
     ScopeInfo,
     TypeDefinition,
@@ -317,7 +316,7 @@ struct JavaConstant {
 /// Identity of a source declaration: its module path and name.
 type DeclarationKey = (Option<String>, String);
 
-/// A literal set or literal sum generated as a Java enum.
+/// A literal sum generated as a Java enum.
 struct LiteralEnum {
     /// `String`, a numeric primitive, `BigInteger`, or `BigDecimal`.
     value_type: &'static str,
@@ -710,16 +709,7 @@ impl JavaGenerator {
         }
         let body = definition.body.as_ref()?;
         match body {
-            OwnedType::Set(set) if set.values.is_none() => {
-                Some(self.owned_type_to_java(body, imports))
-            }
-            // A literal set is a value type; one without an enum (booleans)
-            // takes the scalar type of its members.
-            OwnedType::Set(set) => common_java_owned_literal_type(
-                &set.values.as_ref()?.iter().collect::<Vec<_>>(),
-                imports,
-            )
-            .or_else(|| Some("Object".to_string())),
+            OwnedType::Set(_) => Some(self.owned_type_to_java(body, imports)),
             OwnedType::Tuple(items) => {
                 let literals = items
                     .iter()
@@ -740,7 +730,7 @@ impl JavaGenerator {
         }
     }
 
-    /// Prefilled sets and sums of literals become Java enums when every
+    /// Sums of literals become Java enums when every
     /// literal shares one string or numeric Java type.
     fn literal_enum(&self, definition: &TypeDefinition) -> Option<LiteralEnum> {
         if definition.module_path.is_none()
@@ -749,11 +739,7 @@ impl JavaGenerator {
         {
             return None;
         }
-        let (element, literals) = match definition.body.as_ref()? {
-            OwnedType::Set(OwnedSet {
-                element_type,
-                values: Some(values),
-            }) => (element_type.as_deref(), values.clone()),
+        let literals = match definition.body.as_ref()? {
             OwnedType::Sum(items) if !items.is_empty() => {
                 let mut visiting = vec![declaration_key(definition)];
                 let mut literals = Vec::new();
@@ -768,26 +754,16 @@ impl JavaGenerator {
                         }
                     }
                 }
-                (None, literals)
+                literals
             }
             _ => return None,
         };
 
         let mut imports = BTreeSet::new();
-        let mut common =
+        let common =
             common_java_owned_literal_type(&literals.iter().collect::<Vec<_>>(), &mut imports);
         if !literals.is_empty() && common.is_none() {
             return None;
-        }
-        if let Some(element) = element {
-            let element = self.owned_type_to_java(
-                &self.type_hierarchy.resolve_for_target(element),
-                &mut imports,
-            );
-            common = Some(match common {
-                None => element,
-                Some(common) => widen_java_type(&common, &element).unwrap_or(common),
-            });
         }
         let value_type = match common.as_deref().unwrap_or("String") {
             "String" => "String",
@@ -807,7 +783,7 @@ impl JavaGenerator {
     }
 
     /// Literals a sum member contributes to a literal enum: the literal
-    /// itself, or every value of a referenced literal set or literal sum.
+    /// itself, or every value of a referenced literal sum.
     /// `None` when the member is not literal-only.
     fn sum_member_literals(
         &self,
@@ -836,10 +812,6 @@ impl JavaGenerator {
         visiting.push(key);
         let context = definition.module_path.as_deref();
         let literals = match definition.body.as_ref()? {
-            OwnedType::Set(OwnedSet {
-                values: Some(values),
-                ..
-            }) => Some(values.clone()),
             OwnedType::Sum(items) => items.iter().try_fold(Vec::new(), |mut acc, item| {
                 acc.extend(self.sum_member_literals(context, item, visiting)?);
                 Some(acc)
@@ -1000,12 +972,10 @@ impl JavaGenerator {
             .unwrap_or_default()
     }
 
-    /// Homogeneous literal tuples, and literal sets without a Java enum
-    /// (booleans), become `Xenomorph` array constants. Heterogeneous literal
-    /// tuples keep their positional tuple class.
+    /// Homogeneous literal tuples become `Xenomorph` array constants.
+    /// Heterogeneous literal tuples keep their positional tuple class.
     fn constant_collection(&self, ty: &Type) -> Option<(String, String)> {
         let literals: Vec<&Literal> = match ty {
-            Type::Set(set) => set.values.as_ref()?.iter().collect(),
             Type::Tuple(items) => items
                 .iter()
                 .map(|item| match item {
@@ -1581,8 +1551,11 @@ impl JavaGenerator {
                     OwnedType::Named { name, arguments } if name == "array" => {
                         ("ArrayList", arguments.first())
                     }
-                    OwnedType::Set(set) => ("HashSet", set.element_type.as_deref()),
-                    _ => return Err(format!("'{java_type}' is not a list or set")),
+                    OwnedType::Set(set) => ("HashSet", Some(set.element_type.as_ref())),
+                    _ => match definition.and_then(|definition| definition.body.as_ref()) {
+                        Some(OwnedType::Set(set)) => ("HashSet", Some(set.element_type.as_ref())),
+                        _ => return Err(format!("'{java_type}' is not a list or set")),
+                    },
                 };
                 imports.insert(format!("java.util.{collection}"));
                 if items.is_empty() {
@@ -1799,7 +1772,7 @@ impl JavaGenerator {
         out
     }
 
-    /// A literal set or literal sum becomes an enum whose constants carry the
+    /// A literal sum becomes an enum whose constants carry the
     /// exact literals, with lookup helpers for validation and selection.
     fn generate_literal_enum(
         &self,
@@ -2056,20 +2029,7 @@ impl JavaGenerator {
             }
             OwnedType::Set(set) => {
                 imports.insert("java.util.Set".to_string());
-                let element = set
-                    .element_type
-                    .as_deref()
-                    .map(|element| self.owned_type_to_java(element, imports))
-                    .or_else(|| {
-                        // An untyped prefill takes its element type from the first value.
-                        set.values
-                            .as_ref()
-                            .and_then(|values| values.first())
-                            .map(|value| {
-                                self.owned_type_to_java(&OwnedType::Literal(value.clone()), imports)
-                            })
-                    })
-                    .unwrap_or_else(|| "Object".to_string());
+                let element = self.owned_type_to_java(&set.element_type, imports);
                 format!("Set<{element}>")
             }
             OwnedType::Struct(_) | OwnedType::Enum(_) => "Object".to_string(),
@@ -2721,7 +2681,6 @@ fn report_enum_constant_collisions(
     errors: &mut Vec<XenoDiagnostic>,
 ) {
     let literals: Vec<&Literal> = match ty {
-        Type::Set(set) => set.values.iter().flatten().collect(),
         Type::Sum(items) => items
             .iter()
             .filter_map(|item| match item {
@@ -3303,7 +3262,7 @@ mod tests {
     #[test]
     fn deprecated_marks_literal_collection_constants_and_keeps_documentation() {
         let source = concat!(
-            "/** Use NewColors instead. */ type OldColors = set [\"red\", \"green\"] @deprecated; ",
+            "/** Use NewColors instead. */ type OldColors = |\"red\"|\"green\" @deprecated; ",
             "type OldSizes = [1, 300] @deprecated(\"Use NewSizes instead.\"); ",
             "type NewSizes = [2];",
         );
@@ -3322,7 +3281,7 @@ mod tests {
             .files
             .iter()
             .find(|(name, _)| name == "OldColors")
-            .expect("literal sets generate an enum");
+            .expect("literal sums generate an enum");
         assert!(colors.contains(
             "/**\n * Use NewColors instead.\n * @deprecated This declaration is deprecated.\n */\n@Deprecated\npublic enum OldColors {"
         ));
@@ -3449,9 +3408,9 @@ mod tests {
     }
 
     #[test]
-    fn string_literal_sets_and_sums_become_enums_used_as_field_types() {
+    fn string_literal_sums_become_enums_used_as_field_types() {
         let source = concat!(
-            "type Kind = set [\"Decision Table Testing\", \"camelCase\", \"a-b\"]; ",
+            "type Kind = |\"Decision Table Testing\"|\"camelCase\"|\"a-b\"; ",
             "type Mode = |\"on\"|\"off\"; ",
             "type S = { kind: Kind, kinds: Kind[], maybe: ?Kind, mode: Mode };",
         );
@@ -3491,10 +3450,10 @@ mod tests {
     }
 
     #[test]
-    fn sums_of_literal_sets_merge_into_one_enum() {
+    fn nested_literal_sums_merge_into_one_enum() {
         let source = concat!(
-            "type Technique = set [\"BVA\", \"EP\"]; ",
-            "type Placeholder = set [\"placeholder\"]; ",
+            "type Technique = |\"BVA\"|\"EP\"; ",
+            "type Placeholder = |\"placeholder\"; ",
             "type Stored = |Technique|Placeholder|\"EP\"; ",
             "type Holder = { technique: Stored };",
         );
@@ -3513,8 +3472,8 @@ mod tests {
     }
 
     #[test]
-    fn numeric_literal_sets_become_enums_with_numeric_gson_values() {
-        let source = "type Small = set<u8> [1, 2]; type Ratio = set [0.5, 1.5]; type Holder = { small: Small };";
+    fn numeric_literal_sums_become_enums_with_numeric_gson_values() {
+        let source = "type Small = |1|2; type Ratio = |0.5|1.5; type Holder = { small: Small };";
         let ast = parse(source);
         let mut generator = generator_with_declarations(&ast, source);
 
@@ -3536,7 +3495,7 @@ mod tests {
 
     #[test]
     fn colliding_enum_constant_names_get_a_suffix_and_a_warning() {
-        let source = "type Kind = set [\"a b\", \"a_b\"];";
+        let source = "type Kind = |\"a b\"|\"a_b\";";
         let ast = parse(source);
         let mut generator = generator_with_declarations(&ast, source);
         let mut errors = Vec::new();
@@ -4652,12 +4611,13 @@ mod tests {
             "type Ratio = f64 @default(1); ",
             "type Name = ?string @defaultIfMissing(\"anon\"); ",
             "type Meta = Dict<string, string> @default({}); ",
-            "type Color = set [\"red\", \"green\"]; ",
+            "type Color = |\"red\"|\"green\"; ",
             "type Fav = Color @default(\"red\"); ",
+            "type Picked = set<Color> @default([\"red\"]); ",
             "type Inner = { debug: ?bool }; ",
             "type Opts = Inner @default({}); ",
             "type Plain = { tags: Tags, ratios: Ratios, port: Port, ratio: Ratio, name: Name, \
-             meta: Meta, fav: Fav, opts: Opts, bare: string } @java::Builder;",
+             meta: Meta, fav: Fav, picked: Picked, opts: Opts, bare: string } @java::Builder;",
         );
         let ast = parse(source);
         let mut generator = generator_with_declarations(&ast, source);
@@ -4678,12 +4638,13 @@ mod tests {
             "private String name = \"anon\";",
             "private Map<String, String> meta = new HashMap<>();",
             "private Color fav = Color.fromValue(\"red\");",
+            "private Set<Color> picked = new HashSet<>(Arrays.asList(Color.fromValue(\"red\")));",
             "private Inner opts = new Inner();",
             "private String bare;",
         ] {
             assert!(plain.contains(expected), "missing {expected:?} in\n{plain}");
         }
-        assert_eq!(plain.matches("@Builder.Default").count(), 8, "{plain}");
+        assert_eq!(plain.matches("@Builder.Default").count(), 9, "{plain}");
         assert!(plain.contains("@NoArgsConstructor\n"), "{plain}");
         assert!(plain.contains("@AllArgsConstructor\n"), "{plain}");
     }

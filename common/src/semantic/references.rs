@@ -43,14 +43,7 @@ fn type_references(ty: &Type, references: &mut Vec<TokenData>) {
                 simple_references(ty, references);
             }
         }
-        Type::Set(set) => {
-            if let Some(ty) = &set.element_type {
-                simple_references(ty, references);
-            }
-            for literal in set.values.as_deref().unwrap_or_default() {
-                literal_references(literal, references);
-            }
-        }
+        Type::Set(set) => simple_references(&set.element_type, references),
     }
 }
 

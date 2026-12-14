@@ -300,8 +300,18 @@ impl OwnedLiteral {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnedSet {
-    pub element_type: Option<Box<OwnedType>>,
-    pub values: Option<Vec<OwnedLiteral>>,
+    pub element_type: Box<OwnedType>,
+}
+
+/// One literal of an expanded literal sum.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiteralMember {
+    pub value: OwnedLiteral,
+    /// `(module_path, name)` of the declaration that spells the literal;
+    /// `None` when it is spelled in the inspected expression itself.
+    pub declaration: Option<(Option<String>, String)>,
+    /// Index of the spelling member within that sum.
+    pub index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -413,24 +423,7 @@ impl OwnedType {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Self::Set(set) => {
-                let element_type = set
-                    .element_type
-                    .as_deref()
-                    .map(|element| format!("<{}>", element.display_name()))
-                    .unwrap_or_default();
-                let values = set.values.as_ref().map_or_else(String::new, |values| {
-                    format!(
-                        "[{}]",
-                        values
-                            .iter()
-                            .map(OwnedLiteral::display_name)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                });
-                format!("set{element_type}{values}")
-            }
+            Self::Set(set) => format!("set<{}>", set.element_type.display_name()),
             Self::Struct(fields) if fields.is_empty() => "{}".to_string(),
             Self::Struct(fields) => format!(
                 "{{ {} }}",
@@ -1095,13 +1088,11 @@ impl TypeHierarchy {
                     .collect::<Result<_, _>>()?,
             )),
             OwnedType::Set(set) => Ok(OwnedType::Set(OwnedSet {
-                element_type: set
-                    .element_type
-                    .as_deref()
-                    .map(|element| self.evaluate_type_inner(element, context, resolving))
-                    .transpose()?
-                    .map(Box::new),
-                values: set.values.clone(),
+                element_type: Box::new(self.evaluate_type_inner(
+                    &set.element_type,
+                    context,
+                    resolving,
+                )?),
             })),
             OwnedType::Struct(fields) => Ok(OwnedType::Struct(
                 fields
@@ -1499,6 +1490,185 @@ impl TypeHierarchy {
         hierarchy.struct_shape(candidate)
     }
 
+    /// The distinct literals of a (nested) literal sum in declaration order,
+    /// or `None` when `candidate` is not made of literals only.
+    pub fn literal_values(&self, candidate: &OwnedType) -> Option<Vec<OwnedLiteral>> {
+        self.literal_values_in(candidate, self.current_module.as_deref())
+            .ok()
+            .flatten()
+    }
+
+    fn literal_values_in(
+        &self,
+        candidate: &OwnedType,
+        context: Option<&str>,
+    ) -> Result<Option<Vec<OwnedLiteral>>, TypeEvaluationError> {
+        Ok(self
+            .collect_literal_members(candidate, context, &mut HashSet::new())?
+            .map(|members| {
+                let mut values: Vec<OwnedLiteral> = Vec::new();
+                for member in members {
+                    if !values
+                        .iter()
+                        .any(|value| value.same_constant_value(&member.value))
+                    {
+                        values.push(member.value);
+                    }
+                }
+                values
+            }))
+    }
+
+    /// Every literal of a (nested) literal sum with the place it is spelled,
+    /// duplicates included.
+    pub fn literal_members(&self, candidate: &OwnedType) -> Option<Vec<LiteralMember>> {
+        self.collect_literal_members(
+            candidate,
+            self.current_module.as_deref(),
+            &mut HashSet::new(),
+        )
+        .ok()
+        .flatten()
+    }
+
+    fn collect_literal_members(
+        &self,
+        candidate: &OwnedType,
+        context: Option<&str>,
+        visiting: &mut HashSet<TypeKey>,
+    ) -> Result<Option<Vec<LiteralMember>>, TypeEvaluationError> {
+        match candidate {
+            OwnedType::Literal(value) => Ok(Some(vec![LiteralMember {
+                value: value.clone(),
+                declaration: None,
+                index: 0,
+            }])),
+            OwnedType::Sum(items) => {
+                let mut members = Vec::new();
+                for (index, item) in items.iter().enumerate() {
+                    let Some(item_members) =
+                        self.collect_literal_members(item, context, visiting)?
+                    else {
+                        return Ok(None);
+                    };
+                    members.extend(item_members.into_iter().map(|member| {
+                        if member.declaration.is_none() {
+                            LiteralMember { index, ..member }
+                        } else {
+                            member
+                        }
+                    }));
+                }
+                Ok(Some(members))
+            }
+            OwnedType::Intersection(items) => {
+                let mut literal_sums = Vec::new();
+                let mut others = Vec::new();
+                for item in items {
+                    match self.collect_literal_members(item, context, visiting)? {
+                        Some(members) => literal_sums.push(members),
+                        None => others.push(item),
+                    }
+                }
+                let mut literal_sums = literal_sums.into_iter();
+                let Some(first) = literal_sums.next() else {
+                    return Ok(None);
+                };
+                let rest = literal_sums.collect::<Vec<_>>();
+                Ok(Some(
+                    first
+                        .into_iter()
+                        .filter(|member| {
+                            rest.iter().all(|members| {
+                                members
+                                    .iter()
+                                    .any(|other| other.value.same_constant_value(&member.value))
+                            }) && others.iter().all(|other| {
+                                self.is_assignable_to(
+                                    &OwnedType::Literal(member.value.clone()),
+                                    &self.qualify_type(other, context),
+                                )
+                            })
+                        })
+                        .collect(),
+                ))
+            }
+            OwnedType::Named { .. } | OwnedType::Qualified { .. } => {
+                let (key, arguments) = match candidate {
+                    OwnedType::Named { name, arguments } => {
+                        let Some(key) = self.resolve_key(name, context) else {
+                            return Ok(None);
+                        };
+                        (key, arguments)
+                    }
+                    OwnedType::Qualified {
+                        module_path,
+                        name,
+                        arguments,
+                    } => (
+                        TypeKey {
+                            module_path: module_path.clone(),
+                            name: name.clone(),
+                        },
+                        arguments,
+                    ),
+                    _ => unreachable!(),
+                };
+                if key.module_path.is_none() && key.name == "NEVER" {
+                    return Ok(Some(vec![]));
+                }
+                let Some(definition) = self.types.get(&key) else {
+                    return Ok(None);
+                };
+                let Some(body) = definition.body.as_ref() else {
+                    return Ok(None);
+                };
+                if !visiting.insert(key.clone()) {
+                    return Ok(None);
+                }
+                let qualified_arguments = arguments
+                    .iter()
+                    .map(|argument| self.qualify_type(argument, context))
+                    .collect::<Vec<_>>();
+                let substitutions = definition
+                    .generic_params
+                    .iter()
+                    .zip(&qualified_arguments)
+                    .map(|(parameter, argument)| (parameter.name.as_str(), argument))
+                    .collect::<HashMap<_, _>>();
+                let body = substitute_owned_type(body, &substitutions);
+                let body = match &body {
+                    OwnedType::Literal(_) | OwnedType::Sum(_) | OwnedType::Intersection(_) => body,
+                    _ => self
+                        .evaluate_type_inner(
+                            &body,
+                            definition.module_path.as_deref(),
+                            &mut HashSet::new(),
+                        )
+                        .unwrap_or(body),
+                };
+                let members = self.collect_literal_members(
+                    &body,
+                    definition.module_path.as_deref(),
+                    visiting,
+                );
+                visiting.remove(&key);
+                Ok(members?.map(|members| {
+                    members
+                        .into_iter()
+                        .map(|member| LiteralMember {
+                            declaration: member
+                                .declaration
+                                .or_else(|| Some((key.module_path.clone(), key.name.clone()))),
+                            ..member
+                        })
+                        .collect()
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn resolve_literal_sum(
         &self,
         candidate: &OwnedType,
@@ -1506,36 +1676,9 @@ impl TypeHierarchy {
         resolving: &mut HashSet<String>,
     ) -> Result<Option<Vec<OwnedType>>, TypeEvaluationError> {
         let evaluated = self.evaluate_type_inner(candidate, context, resolving)?;
-        if matches!(evaluated, OwnedType::Literal(_)) {
-            return Ok(Some(vec![evaluated]));
-        }
-        if let OwnedType::Set(set) = &evaluated {
-            return Ok(set
-                .values
-                .as_ref()
-                .map(|values| values.iter().cloned().map(OwnedType::Literal).collect()));
-        }
-        if let OwnedType::Sum(items) = evaluated {
-            return Ok(items
-                .iter()
-                .all(|item| matches!(item, OwnedType::Literal(_)))
-                .then_some(items));
-        }
-        self.resolve_declaration_body(&evaluated, context, resolving, |body| match body {
-            literal @ OwnedType::Literal(_) => Some(vec![literal]),
-            OwnedType::Set(OwnedSet {
-                values: Some(values),
-                ..
-            }) => Some(values.into_iter().map(OwnedType::Literal).collect()),
-            OwnedType::Sum(items)
-                if items
-                    .iter()
-                    .all(|item| matches!(item, OwnedType::Literal(_))) =>
-            {
-                Some(items)
-            }
-            _ => None,
-        })
+        Ok(self
+            .literal_values_in(&evaluated, context)?
+            .map(|values| values.into_iter().map(OwnedType::Literal).collect()))
     }
 
     fn resolve_string_literal_sum(
@@ -1640,10 +1783,11 @@ impl TypeHierarchy {
                     .collect(),
             ),
             OwnedType::Set(set) => OwnedType::Set(OwnedSet {
-                element_type: set.element_type.as_deref().map(|element| {
-                    Box::new(self.resolve_transparent_aliases_inner(element, context, resolving))
-                }),
-                values: set.values.clone(),
+                element_type: Box::new(self.resolve_transparent_aliases_inner(
+                    &set.element_type,
+                    context,
+                    resolving,
+                )),
             }),
             OwnedType::Struct(fields) => OwnedType::Struct(
                 fields
@@ -1873,10 +2017,6 @@ impl TypeHierarchy {
                 context,
                 visiting,
             ),
-            OwnedType::Set(set) if set.values.is_some() => {
-                let sum = literal_set_sum(set).expect("prefilled set");
-                self.semantic_domain(&sum, context, visiting)
-            }
             OwnedType::Tuple(_) | OwnedType::Set(_) | OwnedType::Array(_) => {
                 self.semantic_domain(&OwnedType::named("array"), context, visiting)
             }
@@ -2045,10 +2185,6 @@ impl TypeHierarchy {
                     _ => false,
                 };
             }
-            OwnedType::Set(set) if set.values.is_some() => {
-                let sum = literal_set_sum(set).expect("prefilled set");
-                return self.type_implements_trait_inner(&sum, context, required, visited);
-            }
             OwnedType::Tuple(_) | OwnedType::Set(_) => {
                 return self.type_implements_trait_inner(
                     &OwnedType::named("array"),
@@ -2076,16 +2212,17 @@ impl TypeHierarchy {
                             return false;
                         };
                         match &required.kind {
-                            OwnedTraitKind::Sum(member) => {
-                                matches!(item, OwnedType::Literal(_))
-                                    && self.get_trait(member).is_some_and(|member| {
-                                        self.type_implements_trait_inner(
-                                            &item,
-                                            context,
-                                            member,
-                                            &mut visited.clone(),
-                                        )
-                                    })
+                            OwnedTraitKind::Sum(member)
+                                if matches!(item, OwnedType::Literal(_)) =>
+                            {
+                                self.get_trait(member).is_some_and(|member| {
+                                    self.type_implements_trait_inner(
+                                        &item,
+                                        context,
+                                        member,
+                                        &mut visited.clone(),
+                                    )
+                                })
                             }
                             _ => self.type_implements_trait_inner(
                                 &item,
@@ -2177,7 +2314,6 @@ impl TypeHierarchy {
             .collect::<HashMap<_, _>>();
         if definition.body.as_ref().is_some_and(|body| {
             let inspect_body = matches!(body, OwnedType::Sum(_) | OwnedType::Intersection(_))
-                || is_literal_set(body)
                 || matches!(
                     required.kind,
                     OwnedTraitKind::Struct | OwnedTraitKind::Enum | OwnedTraitKind::Sum(_)
@@ -2245,10 +2381,6 @@ impl TypeHierarchy {
             }
         }
         match &candidate {
-            OwnedType::Set(set) if set.values.is_some() => {
-                let sum = literal_set_sum(set).expect("prefilled set");
-                return self.is_assignable_to(&sum, target);
-            }
             OwnedType::Optional(inner) => {
                 return self.is_assignable_to(inner, target)
                     && self.is_assignable_to(&OwnedType::named("null"), target);
@@ -2271,10 +2403,6 @@ impl TypeHierarchy {
                 .unwrap_or_else(|_| target.clone())
         };
         match &target {
-            OwnedType::Set(set) if set.values.is_some() => {
-                let sum = literal_set_sum(set).expect("prefilled set");
-                self.is_assignable_to(&candidate, &sum)
-            }
             OwnedType::Optional(inner) => {
                 self.is_assignable_to(&candidate, inner)
                     || self.is_assignable_to(&candidate, &OwnedType::named("null"))
@@ -2365,13 +2493,9 @@ impl TypeHierarchy {
                         .zip(targets)
                         .all(|(item, target)| self.is_assignable_to(item, target))
             }
-            (OwnedType::Tuple(items), OwnedType::Set(set)) => {
-                set.element_type.as_deref().is_some_and(|element| {
-                    items
-                        .iter()
-                        .all(|item| self.is_assignable_to(item, element))
-                })
-            }
+            (OwnedType::Tuple(items), OwnedType::Set(set)) => items
+                .iter()
+                .all(|item| self.is_assignable_to(item, &set.element_type)),
             (OwnedType::Tuple(_), OwnedType::Intersection(targets)) => targets
                 .iter()
                 .all(|target| self.is_assignable_to(candidate, target)),
@@ -2500,10 +2624,6 @@ impl TypeHierarchy {
                     visited,
                 );
             }
-            OwnedType::Set(set) if set.values.is_some() => {
-                let sum = literal_set_sum(set).expect("prefilled set");
-                return self.is_type_compatible_inner(&sum, context, target, visited);
-            }
             OwnedType::Tuple(_) | OwnedType::Set(_) => {
                 return self.is_type_compatible_inner(
                     &OwnedType::named("array"),
@@ -2601,9 +2721,7 @@ impl TypeHierarchy {
             .map(|(parameter, argument)| (parameter.name.as_str(), argument))
             .collect::<HashMap<_, _>>();
         if definition.body.as_ref().is_some_and(|body| {
-            if !matches!(body, OwnedType::Sum(_) | OwnedType::Intersection(_))
-                && !is_literal_set(body)
-            {
+            if !matches!(body, OwnedType::Sum(_) | OwnedType::Intersection(_)) {
                 return false;
             }
             let body = substitute_owned_type(body, &substitutions);
@@ -2787,11 +2905,7 @@ impl TypeHierarchy {
                     .collect(),
             ),
             OwnedType::Set(set) => OwnedType::Set(OwnedSet {
-                element_type: set
-                    .element_type
-                    .as_deref()
-                    .map(|element| Box::new(self.qualify_type(element, context))),
-                values: set.values.clone(),
+                element_type: Box::new(self.qualify_type(&set.element_type, context)),
             }),
             OwnedType::Struct(fields) => OwnedType::Struct(
                 fields
@@ -2829,17 +2943,6 @@ impl TypeHierarchy {
     }
 }
 
-/// A prefilled set is a value type: one of its literals, like a literal sum.
-fn literal_set_sum(set: &OwnedSet) -> Option<OwnedType> {
-    set.values
-        .as_ref()
-        .map(|values| OwnedType::Sum(values.iter().cloned().map(OwnedType::Literal).collect()))
-}
-
-fn is_literal_set(candidate: &OwnedType) -> bool {
-    matches!(candidate, OwnedType::Set(set) if set.values.is_some())
-}
-
 fn is_null(candidate: &OwnedType) -> bool {
     matches!(candidate, OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
 }
@@ -2852,7 +2955,6 @@ pub fn type_parents(ty: &Type, source: &str) -> Vec<OwnedType> {
             .map(|item| simple_to_owned_type(item, source))
             .collect(),
         Type::Sum(_) => vec![OwnedType::named("any")],
-        Type::Set(set) if set.values.is_some() => vec![OwnedType::named("any")],
         Type::Tuple(_) | Type::Set(_) => vec![OwnedType::named("array")],
         Type::Struct(_) => vec![OwnedType::named("Dict")],
         Type::Enum(_) => vec![OwnedType::named("any")],
@@ -2869,17 +2971,7 @@ pub fn type_to_owned_type(ty: &Type, source: &str) -> OwnedType {
                 .collect(),
         ),
         Type::Set(set) => OwnedType::Set(OwnedSet {
-            element_type: set
-                .element_type
-                .as_ref()
-                .map(|item| simple_to_owned_type(item, source))
-                .map(Box::new),
-            values: set.values.as_ref().map(|values| {
-                values
-                    .iter()
-                    .map(|item| literal_to_owned(item, source))
-                    .collect()
-            }),
+            element_type: Box::new(simple_to_owned_type(&set.element_type, source)),
         }),
         Type::Struct(fields) => OwnedType::Struct(fields_to_owned(fields, source)),
         Type::Enum(variants) => OwnedType::Enum(fields_to_owned(variants, source)),
@@ -3151,11 +3243,7 @@ fn substitute_owned_type(ty: &OwnedType, substitutions: &HashMap<&str, &OwnedTyp
                 .collect(),
         ),
         OwnedType::Set(set) => OwnedType::Set(OwnedSet {
-            element_type: set
-                .element_type
-                .as_deref()
-                .map(|element| Box::new(substitute_owned_type(element, substitutions))),
-            values: set.values.clone(),
+            element_type: Box::new(substitute_owned_type(&set.element_type, substitutions)),
         }),
         OwnedType::Struct(fields) => OwnedType::Struct(
             fields

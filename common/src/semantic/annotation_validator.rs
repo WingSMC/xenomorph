@@ -107,9 +107,7 @@ impl<'context> AnnotationValidator<'context> {
                     .collect(),
             ),
             OwnedType::Set(mut set) => {
-                set.element_type = set
-                    .element_type
-                    .map(|element| Box::new(self.resolve_generic_references(*element)));
+                set.element_type = Box::new(self.resolve_generic_references(*set.element_type));
                 OwnedType::Set(set)
             }
             OwnedType::Struct(fields) => OwnedType::Struct(

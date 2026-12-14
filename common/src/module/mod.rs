@@ -1772,7 +1772,7 @@ mod tests {
     fn type_utilities_intersect_with_structs() {
         let source = r#"type Base = { a: string, b: u8, c: bool };
             type Keys = |"a"|"b";
-            type KeySet = set ["a", "b"];
+            type KeySet = |Keys|"c";
             type Extra = { d: string };
             type Generic<T> = { e: T };
             type Combined = &Base&Extra;
@@ -1793,23 +1793,41 @@ mod tests {
     }
 
     #[test]
-    fn literal_sets_behave_like_literal_sums() {
-        let source = r#"type Command = set ["save", "open"];
-            type Numbers = set [1, 2];
-            type Flags = set [true, false];
-            pub type ByCommand = Dict<Command, string>;
-            pub type ByNumber = Dict<Numbers, string>;
-            pub type ByFlag = Dict<Flags, string>;
-            pub type Text = &Command&string;
-            pub type Impossible = &Command&u8;"#;
+    fn nested_literal_sums_satisfy_literal_constraints() {
+        let source = r#"type Identity = |"id"|"name";
+            type Purpose = |Identity|"purpose";
+            type Base = { id: string, name: string, purpose: string, other: u8 };
+            pub type Picked = Pick<Base, Purpose>;
+            pub type Narrowed = Pick<Base, &Purpose&|"id"|"other">;
+            type Release = |"RT8"|"Dev";
+            pub type Criterion = |Release|"Common";
+            pub type ByCriterion = Dict<Criterion, string>;
+            pub type Impossible = &Purpose&u8;"#;
+        let mut cache = HashMap::new();
+        cache.insert("test".to_string(), parsed_module("test", source));
+
+        assert_eq!(
+            analyze(&cache, "test"),
+            vec!["Types 'Purpose' and 'u8' cannot be intersected because their intersection is NEVER."]
+        );
+    }
+
+    #[test]
+    fn literal_sums_reject_duplicates_except_through_diamonds() {
+        let source = r#"type D = |"d1"|"d2";
+            type B = |D|"b";
+            type C = |D|"c";
+            pub type Diamond = |B|C;
+            pub type Repeated = |"a"|B|"a";
+            pub type Overlap = |B|"d1";"#;
         let mut cache = HashMap::new();
         cache.insert("test".to_string(), parsed_module("test", source));
 
         assert_eq!(
             analyze(&cache, "test"),
             vec![
-                "Generic argument 'Flags' for 'Dict.K' does not satisfy constraint 'KeyTrait'.",
-                "Types 'Command' and 'u8' cannot be intersected because their intersection is NEVER.",
+                "Literal '\"a\"' is already part of this sum.",
+                "Literal '\"d1\"' is already part of this sum via 'D'.",
             ]
         );
     }
@@ -2243,7 +2261,7 @@ mod tests {
             "pub type OldRecord = { value: OldText } @deprecated(); ",
             "pub type OldChoice = enum { Yes: 1, No: 0 } @deprecated; ",
             "pub type OldTuple = [OldText, ?bool] @deprecated; ",
-            "pub type OldSet = set [1, 2] @deprecated; ",
+            "pub type OldSet = set<u8> @deprecated; ",
             "pub type OldUnion = |string|u32 @deprecated; ",
             "pub type OldGeneric<T> = T @deprecated; ",
             "pub type OldNever = NEVER @deprecated; ",
@@ -2911,7 +2929,7 @@ mod update_tests {
         let registry = registry();
         fs::write(
             registry.root.join("other.xen"),
-            r#"pub type Base = { a: string, b: u8 }; pub type Keys = set ["a"]; pub type Extra = { c: bool };"#,
+            r#"pub type Base = { a: string, b: u8 }; pub type Keys = |"a"; pub type Extra = { c: bool };"#,
         )
         .unwrap();
         let errors = registry.load_module_from_source(

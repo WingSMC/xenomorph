@@ -507,7 +507,7 @@ fn enums_follow_the_xenomorph_wire_format() {
 #[test]
 fn literals_sets_tuples_and_generics() {
     let output = generate(concat!(
-        "type Color = set [\"red\", \"green\"]; ",
+        "type Color = |\"red\"|\"green\"; ",
         "type Mixed = |\"a\"|1|?true|string; ",
         "type Pair = [string, ?i32]; ",
         "type Ids = set<uuid>; ",
@@ -858,7 +858,7 @@ assert Model(tags=None, options=None).model_dump() == {'tags': None, 'options': 
 #[test]
 fn explicit_aliases_accept_both_names_and_expose_a_serialized_property() {
     let output = generate(concat!(
-        "pub type SignalType = set [\"input\", \"output\", \"other\", \"keyword\"] ",
+        "pub type SignalType = |\"input\"|\"output\"|\"other\"|\"keyword\" ",
         "@default(\"input\") @pydantic::alias(\"type\"); ",
         "type Classification = SignalType; ",
         "pub type SignalInformation = { var_type: Classification } ",
@@ -890,7 +890,7 @@ fn explicit_aliases_accept_both_names_and_expose_a_serialized_property() {
 #[test]
 fn alias_runtime_preserves_source_fields_validators_and_serialization() {
     let output = generate(concat!(
-        "type SignalType = set [\"input\", \"output\"] @default(\"input\") @pydantic::alias(\"type\"); ",
+        "type SignalType = |\"input\"|\"output\" @default(\"input\") @pydantic::alias(\"type\"); ",
         "type Classification = SignalType; ",
         "type Signal = { var_type: Classification, other: ?string } ",
         "@pydantic::extra(\"forbid\") @pydantic::alias_generator(\"camel\") ",

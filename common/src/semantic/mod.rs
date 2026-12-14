@@ -4,6 +4,7 @@ mod builtin_annotations;
 mod builtin_types;
 mod if_validator;
 mod intersection_validator;
+mod literal_sum_validator;
 mod metadata;
 mod name_collision_validator;
 mod name_validator;

@@ -25,11 +25,11 @@ use xenomorph_common::parser::{
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
     simple_to_owned_type,
+    type_to_owned_type,
     unsupported_target_type_diagnostic,
     use_type_override,
     AnalyzerListener,
     OwnedLiteral,
-    OwnedSet,
     OwnedType,
     ScopeInfo,
     TypeDefinition,
@@ -126,12 +126,31 @@ static ZOD: XenoAnnotation = XenoAnnotation {
     variadic: false,
 };
 
+static AS_VALUE: XenoAnnotation = XenoAnnotation {
+    name: "as_value",
+    documentation: Some(
+        "Generates a literal sum as a constant array `const T = [...] as const` with `type T = (typeof T)[number]`. Values keep declaration order; repeated values keep their first occurrence.",
+    ),
+    kind: XenoAnnotationKind::Meta,
+    params: &[&ANY_TARGET_PARAM],
+    variadic: false,
+};
+
+pub(crate) const AS_VALUE_ANNOTATION: &str = "TS::as_value";
+
 const DEFAULT_ENUM_DISCRIMINANT: &str = "kind";
 const DEFAULT_ENUM_VALUE: &str = "value";
 
 fn provide_annotations() -> &'static [&'static XenoAnnotation] {
-    static ANNOTATIONS: &[&XenoAnnotation] = &[&USETYPE, &ENUM_DISCRIMINANT, &ENUM_VALUE, &ZOD];
+    static ANNOTATIONS: &[&XenoAnnotation] =
+        &[&USETYPE, &ENUM_DISCRIMINANT, &ENUM_VALUE, &ZOD, &AS_VALUE];
     ANNOTATIONS
+}
+
+fn as_value_annotation<'a>(annotations: &'a [Annotation], source: &str) -> Option<&'a Annotation> {
+    annotations
+        .iter()
+        .find(|annotation| annotation.ident.text(source) == AS_VALUE_ANNOTATION)
 }
 
 /// The string argument of `@TS::{local}(...)`, with the annotation's name token.
@@ -170,6 +189,7 @@ fn create_analyzer(_config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
 #[derive(Default)]
 struct TsAnalyzer {
     source: String,
+    type_hierarchy: TypeHierarchy,
 }
 
 impl<'src> AnalyzerListener<'src> for TsAnalyzer {
@@ -178,8 +198,26 @@ impl<'src> AnalyzerListener<'src> for TsAnalyzer {
         self.source.push_str(source);
     }
 
+    fn on_before_module(&mut self, scope: &ScopeInfo) {
+        self.type_hierarchy = scope.type_hierarchy.clone();
+    }
+
     fn on_before_type(&mut self, ty: &XenoType, errors: &mut Vec<XenoDiagnostic>) {
         let source = self.source.as_str();
+        if let Some(annotation) = as_value_annotation(&ty.1, source) {
+            let owned = type_to_owned_type(&ty.0, source);
+            if self.type_hierarchy.literal_values(&owned).is_none() {
+                errors.push(XenoDiagnostic {
+                    tags: vec![],
+                    location: annotation.ident,
+                    message: format!(
+                        "@{AS_VALUE_ANNOTATION} requires a sum of literals, found '{}'.",
+                        owned.display_name()
+                    ),
+                    severity: XenoDiagSeverity::Err,
+                });
+            }
+        }
         let (discriminant, value) = enum_field_names(&ty.1, source);
         if discriminant != value {
             return;
@@ -606,23 +644,11 @@ fn generate_type_decl_in(
         return;
     }
 
-    if let Type::Set(set) = &t.0 {
-        if let Some(values) = &set.values {
-            let elems = values
-                .iter()
-                .map(|value| literal_to_ts(value, source))
-                .collect::<Vec<_>>();
-            let constraint = set
-                .element_type
-                .as_ref()
-                .map_or_else(String::new, |element| {
-                    format!(
-                        " satisfies readonly {}[]",
-                        simple_type_to_ts(element, source)
-                    )
-                });
+    if as_value_annotation(&t.1, source).is_some() {
+        if let Some(values) = hierarchy.literal_values(&type_to_owned_type(&t.0, source)) {
+            let elems = values.iter().map(owned_literal_to_ts).collect::<Vec<_>>();
             out.push_str(&format!(
-                "{export}const {name} = [{}] as const{constraint};\n",
+                "{export}const {name} = [{}] as const;\n",
                 elems.join(", ")
             ));
             if let Some(deprecated) = deprecated {
@@ -787,15 +813,7 @@ fn type_to_ts(ty: &Type, source: &str) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Type::Set(set) => match (&set.element_type, &set.values) {
-            (_, Some(values)) if values.is_empty() => "never".to_string(),
-            (_, Some(values)) => join_unique(
-                values.iter().map(|value| literal_to_ts(value, source)),
-                " | ",
-            ),
-            (Some(element), None) => format!("Set<{}>", simple_type_to_ts(element, source)),
-            (None, None) => unreachable!("the parser rejects sets without a type or prefill"),
-        },
+        Type::Set(set) => format!("Set<{}>", simple_type_to_ts(&set.element_type, source)),
         Type::Struct(fields) => format!(
             "{{ {} }}",
             fields
@@ -973,6 +991,18 @@ fn literal_to_ts(lit: &Literal, source: &str) -> String {
     }
 }
 
+fn owned_literal_to_ts(literal: &OwnedLiteral) -> String {
+    match literal {
+        OwnedLiteral::Integer { value, cast, .. } if value_uses_bigint(value, cast.as_deref()) => {
+            format!("{value}n")
+        }
+        OwnedLiteral::Integer { value, .. } => value.to_string(),
+        OwnedLiteral::Float { value, .. } => value.to_string(),
+        OwnedLiteral::String(value) => typescript_string_literal(value),
+        OwnedLiteral::Boolean(value) => value.to_string(),
+    }
+}
+
 fn integer_uses_bigint(integer: &IntLiteral, source: &str) -> bool {
     value_uses_bigint(&integer.value, integer.cast.map(|cast| cast.text(source)))
 }
@@ -1051,11 +1081,7 @@ fn referenced_type_names<'a>(ast: &[Declaration], source: &'a str) -> HashSet<&'
                     simple(item, source, names);
                 }
             }
-            Type::Set(set) => {
-                if let Some(element) = &set.element_type {
-                    simple(element, source, names);
-                }
-            }
+            Type::Set(set) => simple(&set.element_type, source, names),
             Type::Struct(fields) | Type::Enum(fields) => {
                 for (_, value, _) in fields {
                     simple(value, source, names);
@@ -1077,7 +1103,7 @@ fn referenced_type_names<'a>(ast: &[Declaration], source: &'a str) -> HashSet<&'
 }
 
 /// Re-export specifiers for a declaration generated in another module, flagged
-/// `true` when type-only. Enums and literal-set/tuple constants are runtime values.
+/// `true` when type-only. Enums, `@TS::as_value` sums and literal tuples are runtime values.
 fn reexport_specifiers(name: &str, definition: &TypeDefinition) -> Vec<(String, bool)> {
     let numeric = |ty: &OwnedType| match ty {
         OwnedType::Literal(OwnedLiteral::Float { .. }) => true,
@@ -1090,13 +1116,17 @@ fn reexport_specifiers(name: &str, definition: &TypeDefinition) -> Vec<(String, 
     if definition.use_type("TS").is_some() {
         return vec![(name.to_string(), true)];
     }
+    if definition
+        .annotations
+        .iter()
+        .any(|annotation| annotation.name == AS_VALUE_ANNOTATION)
+    {
+        return constant();
+    }
     match &definition.body {
         Some(OwnedType::Enum(variants)) if variants.iter().all(|variant| numeric(&variant.ty)) => {
             vec![(name.to_string(), false)]
         }
-        Some(OwnedType::Set(OwnedSet {
-            values: Some(_), ..
-        })) => constant(),
         Some(OwnedType::Tuple(items))
             if items
                 .iter()
@@ -1444,7 +1474,7 @@ const missingPresent: Present = undefined;
         let other = concat!(
             "pub type Kind = enum { A: 1, B: 2 }; ",
             "pub type Big = enum { A: 1 as u64 }; ",
-            "pub type Colors = set [\"red\"]; ",
+            "pub type Colors = | \"red\" @TS::as_value; ",
             "pub type Pair = [1, 2]; ",
             "pub type Text = string; ",
             "pub type Used = bool;",
@@ -1483,6 +1513,11 @@ const missingPresent: Present = undefined;
                     "other",
                     name.text(other),
                     TypeDeclarationInfo::from_ast(generics.as_deref(), &ty.0, other),
+                );
+                hierarchy.set_declaration_annotations(
+                    "other",
+                    name.text(other),
+                    xenomorph_common::semantic::declaration_annotations(&ty.1, other),
                 );
             }
         }
@@ -1597,7 +1632,7 @@ const missingPresent: Present = undefined;
             "pub type OldRecord = { value: OldText } @deprecated; ",
             "pub type OldEnum = enum { Yes: 1, No: 0 } @deprecated; ",
             "pub type OldGeneric<T> = T @deprecated; ",
-            "pub type OldColors = set [\"red\", \"green\"] @deprecated; ",
+            "pub type OldColors = |\"red\" | \"green\" @TS::as_value @deprecated; ",
             "pub type OldTuple = [1, 2] @deprecated; ",
             "pub type Current = OldText;",
         );
@@ -1635,7 +1670,7 @@ const missingPresent: Present = undefined;
         use xenomorph_common::lexer::Lexer;
         use xenomorph_common::parser::Parser;
 
-        let source = "pub type Old = set [\"red\"] @deprecated(\"Use NewType.\nKeep */ inside documentation.\");";
+        let source = "pub type Old = | \"red\" @TS::as_value @deprecated(\"Use NewType.\nKeep */ inside documentation.\");";
         let tokens = Lexer::tokenize(source).unwrap();
         let (ast, diagnostics) = Parser::parse(&tokens, source);
         assert!(diagnostics.is_empty(), "{diagnostics:#?}");
@@ -1864,73 +1899,105 @@ const missingPresent: Present = undefined;
         TokenData::new(start, start + value.len())
     }
 
+    fn module_generator(source: &str) -> (TsGenerator, Vec<Declaration>) {
+        use xenomorph_common::lexer::Lexer;
+        use xenomorph_common::parser::Parser;
+
+        let tokens = Lexer::tokenize(source).unwrap();
+        let (ast, diagnostics) = Parser::parse(&tokens, source);
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        let mut generator = TsGenerator::new();
+        generator.set_source(source);
+        generator.type_hierarchy.set_current_module("test");
+        generator.type_hierarchy.register_module("test", vec![]);
+        for builtin in BUILTIN_TYPES {
+            generator.type_hierarchy.insert_semantic_type(builtin);
+        }
+        for declaration in &ast {
+            if let Declaration::Type {
+                name, generics, ty, ..
+            } = declaration
+            {
+                generator.type_hierarchy.insert_declaration(
+                    "test",
+                    name.text(source),
+                    TypeDeclarationInfo::from_ast(generics.as_deref(), &ty.0, source),
+                );
+                generator.type_hierarchy.set_declaration_annotations(
+                    "test",
+                    name.text(source),
+                    xenomorph_common::semantic::declaration_annotations(&ty.1, source),
+                );
+            }
+        }
+        (generator, ast)
+    }
+
     #[test]
-    fn prefilled_sets_emit_a_value_constant_and_a_member_union() {
-        let keyword = token("set");
-        let first = token("\"a\"");
-        let second = token("\"b\"");
-        let closing = token("]");
-        let ty = (
-            Type::Set(SetType {
-                keyword,
-                element_type: None,
-                values: Some(vec![
-                    Literal::String("a".to_string(), first),
-                    Literal::String("b".to_string(), second),
-                ]),
-                last_token: closing,
-            }),
-            vec![],
+    fn as_value_sums_emit_ordered_unique_constants() {
+        let source = concat!(
+            "pub type VttReleaseTypeName = | \"RT8\" | \"RT6_2\" | \"Dev\" @TS::as_value; ",
+            "pub type CriterionReleaseType = | VttReleaseTypeName | \"Common\" | \"RT8\" @TS::as_value; ",
+            "pub type Mixed = | 2 | true | 2 @TS::as_value; ",
+            "pub type Plain = | \"a\" | \"b\";",
         );
-        let mut out = String::new();
+        let (mut generator, ast) = module_generator(source);
+        generator.on_before_ast(&ast, &mut Vec::new());
+        let output = &generator.out;
 
-        generate_type_decl(&mut out, &None, "A", None, &ty, FIXTURE_SOURCE, true);
-
-        assert_eq!(
-            out,
-            "export const A = [\"a\", \"b\"] as const;\nexport type A = (typeof A)[number];\n\n"
+        for expected in [
+            "export const VttReleaseTypeName = [\"RT8\", \"RT6_2\", \"Dev\"] as const;\n",
+            "export type VttReleaseTypeName = (typeof VttReleaseTypeName)[number];\n",
+            "export const CriterionReleaseType = [\"RT8\", \"RT6_2\", \"Dev\", \"Common\"] as const;\n",
+            "export type CriterionReleaseType = (typeof CriterionReleaseType)[number];\n",
+            "export const Mixed = [2, true] as const;\n",
+            "export type Plain = \"a\" | \"b\";\n",
+        ] {
+            assert!(output.contains(expected), "{expected}\n{output}");
+        }
+        assert_typescript(
+            output,
+            r#"
+const release: CriterionReleaseType = "Common";
+// @ts-expect-error only declared values are members
+const unknown: CriterionReleaseType = "Other";
+"#,
         );
     }
 
     #[test]
-    fn typed_prefilled_sets_constrain_their_values() {
-        let keyword = token("set");
-        let element = token("string");
-        let first = token("\"a\"");
-        let second = token("\"b\"");
-        let closing = token("]");
-        let ty = (
-            Type::Set(SetType {
-                keyword,
-                element_type: Some(SimpleType::Identifier(element, None)),
-                values: Some(vec![
-                    Literal::String("a".to_string(), first),
-                    Literal::String("b".to_string(), second),
-                ]),
-                last_token: closing,
-            }),
-            vec![],
+    fn as_value_requires_a_literal_sum() {
+        let source =
+            "type A = | \"a\" | string @TS::as_value; type B = | \"a\" | \"b\" @TS::as_value;";
+        let (generator, ast) = module_generator(source);
+        let mut analyzer = TsAnalyzer::default();
+        analyzer.set_source(source);
+        analyzer.type_hierarchy = generator.type_hierarchy;
+        let mut errors = Vec::new();
+        for declaration in &ast {
+            if let Declaration::Type { ty, .. } = declaration {
+                analyzer.on_before_type(ty, &mut errors);
+            }
+        }
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(
+            errors[0]
+                .message
+                .starts_with("@TS::as_value requires a sum of literals"),
+            "{errors:#?}"
         );
-        let mut out = String::new();
-
-        generate_type_decl(&mut out, &None, "A", None, &ty, FIXTURE_SOURCE, true);
-
-        assert_eq!(
-            out,
-            "export const A = [\"a\", \"b\"] as const satisfies readonly string[];\nexport type A = (typeof A)[number];\n\n"
-        );
+        assert_eq!(errors[0].location.text(source), "TS::as_value");
     }
 
     #[test]
-    fn sets_without_a_prefill_stay_collection_types() {
+    fn sets_stay_collection_types() {
         let keyword = token("set");
         let element = token("string");
         let closing = token(">");
         let ty = (
             Type::Set(SetType {
                 keyword,
-                element_type: Some(SimpleType::Identifier(element, None)),
-                values: None,
+                element_type: SimpleType::Identifier(element, None),
                 last_token: closing,
             }),
             vec![],

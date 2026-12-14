@@ -299,7 +299,6 @@ impl<'src> DeclarationMethods<'src> for Declaration {
 pub trait TypeMethods<'src>: Sized {
     fn parse(parser: &mut Parser<'src>) -> Option<Type>;
     fn parse_set(parser: &mut Parser<'src>) -> Option<Type>;
-    fn parse_set_value(parser: &mut Parser<'src>) -> Option<Literal>;
     fn parse_tuple(parser: &mut Parser<'src>) -> Option<Vec<SimpleType>>;
     fn parse_enum(parser: &mut Parser<'src>) -> Option<Type>;
     fn parse_struct(parser: &mut Parser<'src>) -> Option<Vec<KeyValExpr>>;
@@ -331,66 +330,24 @@ impl<'src> TypeMethods<'src> for Type {
     }
     fn parse_set(parser: &mut Parser<'src>) -> Option<Type> {
         let keyword = parser.expect(TokenVariant::Set)?;
-        let mut last_token = keyword;
-
-        let element_type = if parser.skip_if(TokenVariant::Lt) {
-            let element_type = SimpleType::parse(parser)?;
-            last_token = parser.expect(TokenVariant::Gt)?;
-            Some(element_type)
-        } else {
-            None
-        };
-
-        let values = if parser.peek_is(TokenVariant::LBracket) {
-            let values = parser.parse_list(
-                TokenVariant::LBracket,
-                TokenVariant::Comma,
-                Some(TokenVariant::RBracket),
-                Self::parse_set_value,
-            )?;
-            last_token = parser.previous().unwrap_or(last_token);
-            Some(values)
-        } else {
-            None
-        };
-
-        if element_type.is_none() && values.is_none() {
+        if !parser.peek_is(TokenVariant::Lt) {
             parser.diagnostics.push(XenoDiagnostic {
                 tags: vec![],
                 location: keyword,
-                message: "A set requires an element type, a literal prefill, or both.".to_string(),
+                message: "A set requires an element type, e.g. `set<string>`.".to_string(),
                 severity: XenoDiagSeverity::Err,
             });
             return None;
         }
+        parser.step_forward();
+        let element_type = SimpleType::parse(parser)?;
+        let last_token = parser.expect(TokenVariant::Gt)?;
 
         Some(Type::Set(SetType {
             keyword,
             element_type,
-            values,
             last_token,
         }))
-    }
-    fn parse_set_value(parser: &mut Parser<'src>) -> Option<Literal> {
-        let token = parser.peek()?;
-        let literal = Literal::parse(parser, token);
-        if literal.is_none()
-            && !matches!(
-                token.0,
-                TokenVariant::Number
-                    | TokenVariant::String
-                    | TokenVariant::True
-                    | TokenVariant::False
-            )
-        {
-            parser.diagnostics.push(XenoDiagnostic {
-                tags: vec![],
-                location: token.1,
-                message: "Set prefills can contain only literals.".to_string(),
-                severity: XenoDiagSeverity::Err,
-            });
-        }
-        literal
     }
     fn parse_tuple(parser: &mut Parser<'src>) -> Option<Vec<SimpleType>> {
         parser.parse_list(

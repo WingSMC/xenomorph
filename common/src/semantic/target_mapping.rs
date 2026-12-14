@@ -147,9 +147,9 @@ fn first_unmapped_target_type_inner(
         OwnedType::Tuple(items) | OwnedType::Sum(items) | OwnedType::Intersection(items) => items
             .iter()
             .find_map(|item| first_unmapped_target_type_inner(item, hierarchy, has_native_mapping)),
-        OwnedType::Set(set) => set.element_type.as_deref().and_then(|element| {
-            first_unmapped_target_type_inner(element, hierarchy, has_native_mapping)
-        }),
+        OwnedType::Set(set) => {
+            first_unmapped_target_type_inner(&set.element_type, hierarchy, has_native_mapping)
+        }
         OwnedType::Struct(fields) | OwnedType::Enum(fields) => fields.iter().find_map(|field| {
             first_unmapped_target_type_inner(&field.ty, hierarchy, has_native_mapping)
         }),

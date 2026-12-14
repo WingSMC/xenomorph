@@ -355,29 +355,17 @@ fn type_node(ty: &Type, source: &str) -> AstNode {
                 .map(|value| simple_type_node(value, source))
                 .collect(),
         ),
-        Type::Set(set) => {
-            let mut children = Vec::new();
-            if let Some(element_type) = &set.element_type {
-                children.push(node(
-                    "ElementType",
-                    None,
-                    None,
-                    vec![simple_type_node(element_type, source)],
-                ));
-            }
-            if let Some(values) = &set.values {
-                children.push(node(
-                    "Values",
-                    None,
-                    None,
-                    values
-                        .iter()
-                        .map(|literal| literal_node("Literal", literal, source))
-                        .collect(),
-                ));
-            }
-            node("SetType", None, None, children)
-        }
+        Type::Set(set) => node(
+            "SetType",
+            None,
+            None,
+            vec![node(
+                "ElementType",
+                None,
+                None,
+                vec![simple_type_node(&set.element_type, source)],
+            )],
+        ),
         Type::Struct(fields) => node(
             "StructType",
             None,

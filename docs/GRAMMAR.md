@@ -1,8 +1,8 @@
 # Language reference
 
 This document describes the implemented language. Declarations end with `;`.
-Use commas between struct fields, enum variants, tuple members, set prefill
-values, type arguments, and annotation arguments. Closed lists accept a trailing
+Use commas between struct fields, enum variants, tuple members, type arguments,
+and annotation arguments. Closed lists accept a trailing
 comma. Newlines do not replace commas or semicolons.
 
 ## Modules, imports, and exports
@@ -148,17 +148,15 @@ Formatting preserves the fenced content verbatim.
 
 ## Complex types
 
-| Form                 | Example right-hand side          |
-| -------------------- | -------------------------------- |
-| Struct               | `{ name: string, active: bool }` |
-| Enum                 | `enum { Ready: 1, Failed: 2 }`   |
-| Tuple                | `[string, i32, ?bool]`           |
-| Array                | `string[]` or `User[]`           |
-| Typed set            | `set<string>`                    |
-| Prefilled set        | `set ["red", "green"]`           |
-| Typed, prefilled set | `set<u8> [1, 2, 3]`              |
-| Sum / union          | `\|string\|u32`                  |
-| Intersection         | `&First&Second`                  |
+| Form         | Example right-hand side          |
+| ------------ | -------------------------------- |
+| Struct       | `{ name: string, active: bool }` |
+| Enum         | `enum { Ready: 1, Failed: 2 }`   |
+| Tuple        | `[string, i32, ?bool]`           |
+| Array        | `string[]` or `User[]`           |
+| Typed set    | `set<string>`                    |
+| Sum / union  | `\|string\|u32`                  |
+| Intersection | `&First&Second`                  |
 
 Struct fields, enum variants, tuple members, and type arguments contain simple
 types: a literal or type identifier, an optional `?` prefix, or an identifier's
@@ -178,22 +176,14 @@ Use aliases for additional array dimensions rather than `string[][]`.
 
 ### Sets
 
-`set` requires an element type in `<...>`, a literal prefill in `[...]`, or both.
-`set TypeName` and bare `set` are invalid. Prefills contain comma-separated
-literals; type names cannot appear as prefill values. Duplicate values are
-semantic errors, including equal numeric literals with different casts.
+`set` requires an element type in `<...>`. Use `@default` to prefill a set, and a literal sum to restrict its
+elements:
 
 ```xen
 type Names = set<string>;
-type Colors = set ["red", "green"];
-type Sizes = set<u16> [1, 300,];
-type EmptyNames = set<string> [];
+type Color = |"red" | "green" | "blue";
+type Colors = set<Color> @default(["red", "green"]);
 ```
-
-Without an explicit element type, a nonempty prefill uses its first value's type
-as the element type. Later values must fit that type. Use an explicit element
-type when later values need a wider range. Collection operations such as `+`,
-`*`, `\`, and `<>` are not implemented.
 
 ### Generics
 
@@ -261,6 +251,34 @@ type NumericText =
 `NEVER` is the bottom type. It has no possible values and is a subtype of every
 type, including source-declared types. Its universal parentage is resolved by
 the source type hierarchy; it is not stored as a generated static parent list.
+
+#### Literal sums
+
+A sum whose members are literals, other literal sums, or intersections of
+literal sums is a literal sum. Literal sums nest, and they satisfy constraints
+that require literals, such as the keys of `Pick` and `Omit`:
+
+```xen
+pub type VttReleaseTypeName = | "RT8" | "RT6_2" | "Dev";
+pub type CriterionReleaseType = | VttReleaseTypeName | "Common";
+type Base = { RT8: string, Common: string, other: bool };
+type Released = Pick<Base, CriterionReleaseType>;
+```
+
+A literal can appear only once in a sum, directly or through a member. A
+literal that two members reach through the same declaration (a dependency
+diamond) is not a duplicate.
+
+```xen
+type D = | "d1" | "d2";
+type B = | D | "b";
+type C = | D | "c";
+type A = | B | C; // valid: "d1" and "d2" both come from D
+type E = | B | "d1"; // error: Literal '"d1"' is already part of this sum via 'D'.
+```
+
+The TypeScript `@TS::as_value` annotation generates a literal sum as a
+constant array, in declaration order and without repeated values.
 
 The analyzer proves incompatibility conservatively. A provably empty
 intersection such as `& u8 & string` resolves to `NEVER` and produces an error at
