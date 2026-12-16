@@ -8,7 +8,10 @@ export interface TypeSubgraph {
     edges: TypeDependency[];
 }
 
-/** Everything that transitively uses a root and everything a root relies on. */
+/**
+ * Everything that transitively uses a root and everything a root relies on.
+ * Types failing `include` are dropped with whatever is only reachable through them.
+ */
 export function typeSubgraph(
     roots: readonly string[],
     edges: readonly TypeDependency[],

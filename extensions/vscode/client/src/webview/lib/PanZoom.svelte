@@ -8,6 +8,7 @@
         height,
         label,
         minFitScale = 0.1,
+        onbackgroundclick,
         defs,
         children,
     }: {
@@ -17,6 +18,8 @@
         label: string;
         /** `fit` never zooms out further; overflowing content is aligned to the top left. */
         minFitScale?: number;
+        /** Click on empty canvas; d3-zoom swallows the click that ends a pan. */
+        onbackgroundclick?: () => void;
         defs?: Snippet;
         children: Snippet;
     } = $props();
@@ -74,7 +77,14 @@
     });
 </script>
 
-<svg bind:this={svg} role="img" aria-label={label}>
+<!-- Keyboard users clear the selection with Escape (see Shell). -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+<svg
+    bind:this={svg}
+    role="img"
+    aria-label={label}
+    onclick={(event) => event.target === svg && onbackgroundclick?.()}
+>
     <defs>{@render defs?.()}</defs>
     <g transform={transform.toString()}>{@render children()}</g>
 </svg>

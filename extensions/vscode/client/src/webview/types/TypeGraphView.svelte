@@ -1,51 +1,75 @@
 <script lang="ts">
-    import { curveBumpX, line } from 'd3-shape';
     import type { TypeGraphViewData, TypeNode } from '../../shared/protocol';
     import {
         defaultLayoutOptions,
-        layoutGraph,
-        type Point,
+        edgePath,
+        orientedLayout,
     } from '../graph/layout';
+    import { textWidth } from '../lib/measure';
     import PanZoom from '../lib/PanZoom.svelte';
+    import { preferences } from '../lib/preferences.svelte';
     import Shell from '../lib/Shell.svelte';
     import { post } from '../lib/vscode';
     import { typeSubgraph } from './subgraph';
+    import TypePicker from './TypePicker.svelte';
 
     let { data }: { data: TypeGraphViewData } = $props();
 
     const options = { ...defaultLayoutOptions, nodeWidth: 180, nodeHeight: 44 };
     const { nodeWidth: W, nodeHeight: H } = options;
-    const path = line<Point>(
-        (p) => p.x,
-        (p) => p.y,
-    ).curve(curveBumpX);
+    // Must match the `.name` and `.meta` styles below.
+    const NAME_FONT = '600 13px var(--vscode-editor-font-family)';
+    const META_FONT = '11px var(--vscode-font-family)';
+    const PADDING = 12;
+    const path = $derived(edgePath(preferences.orientation));
 
     const types = $derived(new Map(data.graph.types.map((t) => [t.name, t])));
     // svelte-ignore state_referenced_locally
     let roots = $state<string[]>([...data.roots]);
     let showExternal = $state(true);
+    let excluded = $state<string[]>([]);
 
     const subgraph = $derived(
         typeSubgraph(
             roots,
             data.graph.dependencies,
             (name) =>
-                showExternal ||
                 roots.includes(name) ||
-                !!types.get(name)?.module,
+                (!excluded.includes(name) &&
+                    (showExternal || !!types.get(name)?.module)),
         ),
     );
     const ids = $derived([
         ...new Set([...subgraph.dependents, ...subgraph.dependencies]),
     ]);
+    const widths = $derived(
+        new Map(
+            ids.map((id) => [
+                id,
+                Math.max(
+                    W,
+                    2 * PADDING +
+                        Math.max(
+                            textWidth(id, NAME_FONT),
+                            textWidth(origin(types.get(id)), META_FONT),
+                        ),
+                ),
+            ]),
+        ),
+    );
     const layout = $derived(
-        layoutGraph(
+        orientedLayout(
             ids,
             subgraph.edges.map((e) => ({
                 from: e.dependent,
                 to: e.dependency,
             })),
-            options,
+            {
+                ...options,
+                radialRoots: roots,
+                widthOf: (id) => widths.get(id) ?? W,
+            },
+            preferences.orientation,
         ),
     );
 
@@ -78,7 +102,7 @@
     );
     const current = $derived(selected ? types.get(selected) : undefined);
 
-    function choose(name: string): void {
+    function open(name: string): void {
         selected = name;
         const type = types.get(name);
         if (type?.absolutePath) {
@@ -88,6 +112,27 @@
                 position: { line: type.line, character: type.column },
             });
         }
+    }
+
+    function onkeydown(event: KeyboardEvent, name: string): void {
+        if (event.key === 'Enter') {
+            open(name);
+        } else if (event.key === ' ') {
+            event.preventDefault();
+            selected = name;
+        } else if (event.key === 'Delete' && !roots.includes(name)) {
+            hide(name);
+        }
+    }
+
+    function hide(name: string): void {
+        excluded = [...excluded.filter((e) => e !== name), name];
+        if (selected === name) selected = undefined;
+        if (hovered === name) hovered = undefined;
+    }
+
+    function unhide(name?: string): void {
+        excluded = name ? excluded.filter((e) => e !== name) : [];
     }
 
     function role(name: string): string {
@@ -107,12 +152,17 @@
 
 <Shell
     title="Type graph"
-    subtitle="{roots.join(', ')} · used by {plural(
-        subgraph.dependents.size - roots.length,
-        'type',
-    )} · uses {plural(subgraph.dependencies.size - roots.length, 'type')}"
+    subtitle={roots.length
+        ? `${roots.join(', ')} · used by ${plural(
+              subgraph.dependents.size - roots.length,
+              'type',
+          )} · uses ${plural(subgraph.dependencies.size - roots.length, 'type')}`
+        : 'No types selected'}
+    hasSelection={!!selected}
+    onclear={() => (selected = undefined)}
 >
     {#snippet toolbar()}
+        <TypePicker types={data.graph.types} bind:selected={roots} />
         <label class="toggle" title="Show built-in and plugin types">
             <input type="checkbox" bind:checked={showExternal} /> Built-ins
         </label>
@@ -128,19 +178,37 @@
             <p class="muted mono file">
                 {current.absolutePath ?? origin(current)}
             </p>
-            {#if !roots.includes(current.name)}
-                <button onclick={() => (roots = [current.name])}
-                    >Focus on this type</button
-                >
-            {/if}
+            <div class="actions">
+                {#if current.absolutePath}
+                    <button onclick={() => open(current.name)}>
+                        Open declaration
+                    </button>
+                {/if}
+                {#if !roots.includes(current.name)}
+                    <button onclick={() => (roots = [current.name])}>
+                        Focus on this type
+                    </button>
+                    <button
+                        title="Hide this type and what is only reachable through it (Delete)"
+                        onclick={() => hide(current.name)}
+                    >
+                        Hide
+                    </button>
+                {/if}
+            </div>
             {#each [['Uses', uses(current.name)], ['Used by', usedBy(current.name)]] as const as [heading, names] (heading)}
                 <h2>{heading} ({names.length})</h2>
                 <ul>
                     {#each names as name (name)}
                         <li>
-                            <button class="link" onclick={() => choose(name)}
-                                >{name}</button
+                            <button
+                                class="link"
+                                title="Double-click to open"
+                                onclick={() => (selected = name)}
+                                ondblclick={() => open(name)}
                             >
+                                {name}
+                            </button>
                             <span class="muted">{origin(types.get(name))}</span>
                         </li>
                     {/each}
@@ -148,12 +216,37 @@
             {/each}
         {:else}
             <p class="muted">
-                Arrows point from a type to the types it uses. Types using the
-                selected
-                {roots.length === 1 ? 'type' : 'types'} sit on the left, the types
-                {roots.length === 1 ? 'it relies' : 'they rely'} on on the right.
-                Click a type to open its declaration.
+                Arrows point from a type to the types it uses.
+                {#if preferences.orientation === 'radial'}
+                    Selected types sit at the center. Each ring adds one step in
+                    either direction.
+                {:else}
+                    Types using the selected {roots.length === 1
+                        ? 'type'
+                        : 'types'} come first, the types {roots.length === 1
+                        ? 'it relies'
+                        : 'they rely'} on last.
+                {/if}
+                Click a type to select it, double-click to open its declaration.
+                Press Delete to hide it along with what is only reachable through
+                it.
             </p>
+        {/if}
+        {#if excluded.length}
+            <h2 class="hidden-heading">
+                Hidden ({excluded.length})
+                <button class="link" onclick={() => unhide()}>Show all</button>
+            </h2>
+            <ul>
+                {#each excluded as name (name)}
+                    <li class="hidden-entry">
+                        <span class="mono">{name}</span>
+                        <button class="link" onclick={() => unhide(name)}>
+                            Show
+                        </button>
+                    </li>
+                {/each}
+            </ul>
         {/if}
     {/snippet}
 
@@ -162,6 +255,7 @@
         width={layout.width}
         height={layout.height}
         label="Type dependency graph"
+        onbackgroundclick={() => (selected = undefined)}
     >
         {#snippet defs()}
             <marker
@@ -177,6 +271,12 @@
             </marker>
         {/snippet}
 
+        {#if !roots.length}
+            <text class="meta" x="0" y="0">
+                Select types with the Types picker above.
+            </text>
+        {/if}
+
         {#each layout.edges as edge (`${edge.from}>${edge.to}`)}
             <path
                 class="edge"
@@ -191,25 +291,26 @@
 
         {#each layout.nodes as node (node.id)}
             {@const type = types.get(node.id)}
+            {@const w = widths.get(node.id) ?? W}
             <g
                 class="node {role(node.id)}"
                 class:external={!type?.module}
                 class:selected={selected === node.id}
                 class:dim={related && !related.has(node.id)}
-                transform="translate({node.x - W / 2} {node.y - H / 2})"
+                transform="translate({node.x - w / 2} {node.y - H / 2})"
                 role="button"
                 tabindex="0"
                 aria-label={node.id}
-                onclick={() => choose(node.id)}
-                onkeydown={(e) =>
-                    (e.key === 'Enter' || e.key === ' ') && choose(node.id)}
+                onclick={() => (selected = node.id)}
+                ondblclick={() => open(node.id)}
+                onkeydown={(e) => onkeydown(e, node.id)}
                 onpointerenter={() => (hovered = node.id)}
                 onpointerleave={() => (hovered = undefined)}
             >
                 <title>{type?.absolutePath ?? origin(type)}</title>
-                <rect width={W} height={H} rx="4" />
-                <text class="name" x="12" y="19">{node.id}</text>
-                <text class="meta" x="12" y="35">{origin(type)}</text>
+                <rect width={w} height={H} rx="4" />
+                <text class="name" x={PADDING} y="19">{node.id}</text>
+                <text class="meta" x={PADDING} y="35">{origin(type)}</text>
             </g>
         {/each}
     </PanZoom>
@@ -226,6 +327,23 @@
         stroke-width: 1.2;
         opacity: 0.7;
         transition: opacity 120ms;
+    }
+
+    .hidden-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+    }
+
+    .hidden-entry {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .hidden-entry .mono {
+        flex: 1;
+        overflow-wrap: anywhere;
     }
 
     .edge.cyclic {
@@ -305,6 +423,13 @@
 
     .file {
         overflow-wrap: anywhere;
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-bottom: 16px;
     }
 
     ul {

@@ -10,14 +10,31 @@
 //    order with the fewest crossings.
 // 5. Vertical positions are relaxed towards the neighbours' average while
 //    keeping the column order and minimum spacing.
+//
+// `orientedLayout` mirrors this for vertical views. Radial views use graph distance instead.
+
+import { curveBumpX, curveBumpY, curveCatmullRom, line } from 'd3-shape';
+
+export type Orientation = 'horizontal' | 'vertical' | 'radial';
+
+export const orientations: readonly { value: Orientation; label: string }[] = [
+    { value: 'horizontal', label: 'Horizontal' },
+    { value: 'vertical', label: 'Vertical' },
+    { value: 'radial', label: 'Radial' },
+];
 
 export interface LayoutOptions {
+    /** Default node size; `widthOf`/`heightOf` override it per node. */
     nodeWidth: number;
     nodeHeight: number;
     columnGap: number;
     rowGap: number;
     /** Vertical space reserved for an edge passing through a column. */
     edgeGap: number;
+    widthOf?: (id: string) => number;
+    heightOf?: (id: string) => number;
+    /** Anchors for radial distance; defaults to nodes with no incoming edges. */
+    radialRoots?: readonly string[];
 }
 
 export interface Point {
@@ -105,11 +122,22 @@ export function layoutGraph(
     });
 
     const layers = orderLayers(vertices, ids);
-    const height = assignY(vertices, layers, options);
+    const widths = ids.map((id) => options.widthOf?.(id) ?? options.nodeWidth);
+    const heights = ids.map((id) => options.heightOf?.(id) ?? options.nodeHeight);
+    const height = assignY(vertices, layers, heights, options);
 
-    const step = options.nodeWidth + options.columnGap;
-    const half = options.nodeWidth / 2;
-    const xOf = (column: number) => column * step + half;
+    // Each column is as wide as its widest node.
+    const columnCount = Math.max(0, ...columns) + 1;
+    const columnWidths = new Array<number>(columnCount).fill(0);
+    columns.forEach((column, i) => {
+        columnWidths[column] = Math.max(columnWidths[column], widths[i]);
+    });
+    const lefts: number[] = [];
+    columnWidths.reduce((left, width, column) => {
+        lefts[column] = left;
+        return left + width + options.columnGap;
+    }, 0);
+    const xOf = (column: number) => lefts[column] + columnWidths[column] / 2;
 
     const nodes = ids.map((id, i) => ({
         id,
@@ -121,14 +149,15 @@ export function layoutGraph(
         const chain = chains[i];
         const points: Point[] = [];
         chain.forEach((vertex, position) => {
-            const { column, y } = vertices[vertex];
+            const { node, column, y } = vertices[vertex];
             const x = xOf(column);
             if (position === 0) {
-                points.push({ x: x + half, y });
+                points.push({ x: x + widths[node] / 2, y });
             } else if (position === chain.length - 1) {
-                points.push({ x: x - half, y });
+                points.push({ x: x - widths[node] / 2, y });
             } else {
                 // Dummies span the column width so edges run straight past nodes.
+                const half = columnWidths[column] / 2;
                 points.push({ x: x - half, y }, { x: x + half, y });
             }
         });
@@ -138,12 +167,248 @@ export function layoutGraph(
         return { from: ids[from], to: ids[to], points, cyclic: reversed.has(i) };
     });
 
-    const columnCount = Math.max(0, ...columns) + 1;
     return {
         nodes,
         edges: placedEdges,
-        width: ids.length ? columnCount * step - options.columnGap : 0,
+        width: ids.length ? lefts[columnCount - 1] + columnWidths[columnCount - 1] : 0,
         height,
+    };
+}
+
+/** SVG path generator for `GraphLayout` edges in the given orientation. */
+export function edgePath(orientation: Orientation): (points: Point[]) => string | null {
+    const curve =
+        orientation === 'horizontal'
+            ? curveBumpX
+            : orientation === 'vertical'
+              ? curveBumpY
+              : curveCatmullRom;
+    return line<Point>(
+        (p) => p.x,
+        (p) => p.y,
+    ).curve(curve);
+}
+
+/**
+ * `layoutGraph` with columns running left to right, rows running top to
+ * bottom, or a separate distance-based radial layout.
+ */
+export function orientedLayout(
+    ids: readonly string[],
+    links: readonly { from: string; to: string }[],
+    options: LayoutOptions = defaultLayoutOptions,
+    orientation: Orientation = 'horizontal',
+): GraphLayout {
+    if (orientation === 'vertical') {
+        // Lay out with swapped node sizes, then mirror along the diagonal.
+        const layout = layoutGraph(ids, links, {
+            ...options,
+            nodeWidth: options.nodeHeight,
+            nodeHeight: options.nodeWidth,
+            widthOf: options.heightOf,
+            heightOf: options.widthOf,
+            columnGap: options.columnGap / 2,
+        });
+        const swap = (p: Point): Point => ({ x: p.y, y: p.x });
+        return {
+            nodes: layout.nodes.map((node) => ({ ...node, ...swap(node) })),
+            edges: layout.edges.map((edge) => ({ ...edge, points: edge.points.map(swap) })),
+            width: layout.height,
+            height: layout.width,
+        };
+    }
+    if (orientation === 'radial' && ids.length) {
+        const index = new Map(ids.map((id, i) => [id, i]));
+        return radial(ids, uniqueEdges(links, index), options);
+    }
+    return layoutGraph(ids, links, options);
+}
+
+/**
+ * Radii of concentric rings holding nodes at the given angles. Every ring is
+ * at least `step` outside the previous one and far enough out that adjacent
+ * nodes are `spacing` apart. A first ring with a single node sits at the centre.
+ */
+export function ringRadii(
+    rings: readonly (readonly number[])[],
+    spacing: number,
+    step: number,
+): number[] {
+    const radii: number[] = [];
+    let previous = -step;
+    for (const angles of rings) {
+        const sorted = [...angles].sort((a, b) => a - b);
+        let gap = Infinity;
+        if (sorted.length > 1) {
+            sorted.forEach((angle, i) => {
+                const next = sorted[i + 1] ?? sorted[0] + 2 * Math.PI;
+                gap = Math.min(gap, Math.max(next - angle, 1e-3));
+            });
+        }
+        previous = Math.max(previous + step, spacing / gap);
+        radii.push(previous);
+    }
+    return radii;
+}
+
+function radial(
+    ids: readonly string[],
+    links: [number, number][],
+    options: LayoutOptions,
+): GraphLayout {
+    const { columnGap, rowGap } = options;
+    const widthOf = (id: string) => options.widthOf?.(id) ?? options.nodeWidth;
+    const heightOf = (id: string) => options.heightOf?.(id) ?? options.nodeHeight;
+    const neighbours = ids.map(() => new Set<number>());
+    const incoming = new Set<number>();
+    for (const [a, b] of links) {
+        neighbours[a].add(b);
+        neighbours[b].add(a);
+        incoming.add(b);
+    }
+    // Multi-source BFS in both directions: every edge stays on one ring or
+    // joins adjacent rings, even with cycles and shared dependencies.
+    const order = ids.map((_, i) => i).sort((a, b) => ids[a].localeCompare(ids[b]));
+    const selected = new Set(options.radialRoots);
+    let roots = order.filter((i) => selected.has(ids[i]));
+    if (!roots.length) roots = order.filter((i) => !incoming.has(i));
+    const depth = ids.map(() => -1);
+    function visit(seeds: number[]) {
+        const queue = [...seeds];
+        for (const i of queue) depth[i] = 0;
+        for (let k = 0; k < queue.length; k++) {
+            const i = queue[k];
+            for (const j of neighbours[i]) {
+                if (depth[j] !== -1) continue;
+                depth[j] = depth[i] + 1;
+                queue.push(j);
+            }
+        }
+    }
+    visit(roots);
+    // Disconnected components, including cycles without a source.
+    for (const i of order) if (depth[i] === -1) visit([i]);
+    const rings: number[][] = [];
+    for (const i of order) (rings[depth[i]] ??= []).push(i);
+
+    // Sweep in both directions so shared children pull their parents together
+    // and siblings occupy consecutive slots. Same-ring links pull equally on
+    // both endpoints rather than swapping them on each pass.
+    const slot = new Float64Array(ids.length);
+    const rank = (ring: number[]) => ring.forEach((i, k) => (slot[i] = (k + 0.5) / ring.length));
+    rings.forEach(rank);
+    const key = new Float64Array(ids.length);
+    for (let pass = 0; pass < RELAXATION_SWEEPS; pass++) {
+        const outward = pass % 2 === 1;
+        for (const ring of outward ? rings : [...rings].reverse()) {
+            for (const i of ring) {
+                let sum = 0;
+                let count = 0;
+                for (const j of neighbours[i]) {
+                    if (depth[j] === depth[i]) {
+                        sum += (slot[i] + slot[j]) / 2;
+                    } else if ((depth[j] < depth[i]) === outward) {
+                        sum += slot[j];
+                    } else continue;
+                    count++;
+                }
+                key[i] = count ? sum / count : slot[i];
+            }
+            ring.sort((a, b) => key[a] - key[b]);
+            rank(ring);
+        }
+    }
+
+    const tau = 2 * Math.PI;
+    const diameter = rings.map((ring) =>
+        Math.max(...ring.map((i) => Math.hypot(widthOf(ids[i]), heightOf(ids[i])))),
+    );
+    const radii: number[] = [];
+    rings.forEach((ring, d) => {
+        // Use chord distance, not arc length, to separate upright boxes.
+        const spacing = diameter[d] + rowGap;
+        const minimum = ring.length === 1 ? 0 : spacing / (2 * Math.sin(Math.PI / ring.length));
+        const step = d ? radii[d - 1] + (diameter[d - 1] + diameter[d]) / 2 + columnGap : 0;
+        radii[d] = Math.max(minimum, step);
+        if (!d || !radii[d - 1]) return;
+
+        // Use spare space to align sparse outer branches with their parents.
+        const gap = ring.length === 1 ? 0 : Math.asin(spacing / (2 * radii[d])) / Math.PI;
+        const targets = ring.map((i) => {
+            const parents = [...neighbours[i]].filter((j) => depth[j] < d);
+            return parents.reduce((sum, j) => sum + slot[j], 0) / parents.length;
+        });
+        // Average clockwise and counterclockwise packing to center each fan.
+        let next = gap / 2;
+        ring.forEach((i, k) => {
+            slot[i] = Math.max(next, targets[k]);
+            next = slot[i] + gap;
+        });
+        let previous = 1 - gap / 2;
+        for (let k = ring.length - 1; k >= 0; k--) {
+            const i = ring[k];
+            const reverse = Math.min(previous, targets[k]);
+            const limit = 1 - (ring.length - k - 0.5) * gap;
+            slot[i] = Math.max((k + 0.5) * gap, Math.min(limit, (slot[i] + reverse) / 2));
+            previous = reverse - gap;
+        }
+    });
+    const polar = (r: number, turn: number): Point => ({
+        x: r * Math.sin(tau * turn),
+        y: -r * Math.cos(tau * turn),
+    });
+    const nodes = ids.map((id, i) => ({
+        id, column: depth[i], ...polar(radii[depth[i]], slot[i]),
+    }));
+    // Moves the centre of `node` along the line towards `to` until it leaves the box.
+    const clip = (node: PlacedNode, to: Point): Point => {
+        const dx = to.x - node.x;
+        const dy = to.y - node.y;
+        const t = Math.min(
+            dx ? widthOf(node.id) / 2 / Math.abs(dx) : Infinity,
+            dy ? heightOf(node.id) / 2 / Math.abs(dy) : Infinity,
+        );
+        return t < 1 ? { x: node.x + dx * t, y: node.y + dy * t } : { x: node.x, y: node.y };
+    };
+    const reversed = backEdges(ids.length, links);
+    const edges = links.map(([a, b], index) => {
+        const start = nodes[a];
+        const end = nodes[b];
+        const inner: Point[] = [];
+        const d = depth[a];
+        if (d === depth[b]) {
+            // Follow the shorter arc outside the ring, not across the center.
+            const delta = slot[b] - slot[a];
+            const turn = delta - Math.round(delta);
+            const radius = radii[d] + diameter[d] / 2 + options.edgeGap;
+            const steps = Math.ceil(Math.abs(turn) * 24);
+            for (let k = 0; k <= steps; k++) {
+                inner.push(polar(radius, slot[a] + turn * k / steps));
+            }
+        }
+        const points = [clip(start, inner[0] ?? end), ...inner, clip(end, inner.at(-1) ?? start)];
+        return { from: start.id, to: end.id, points, cyclic: reversed.has(index) };
+    });
+
+    // Keep the origin centered even for asymmetric branches.
+    let cx = 0;
+    let cy = 0;
+    for (const node of nodes) {
+        cx = Math.max(cx, Math.abs(node.x) + widthOf(node.id) / 2);
+        cy = Math.max(cy, Math.abs(node.y) + heightOf(node.id) / 2);
+    }
+    for (const edge of edges) {
+        for (const p of edge.points) {
+            cx = Math.max(cx, Math.abs(p.x));
+            cy = Math.max(cy, Math.abs(p.y));
+        }
+    }
+    const shift = (p: Point) => ({ x: p.x + cx, y: p.y + cy });
+    return {
+        nodes: nodes.map((node) => ({ ...node, ...shift(node) })),
+        edges: edges.map((edge) => ({ ...edge, points: edge.points.map(shift) })),
+        width: 2 * cx,
+        height: 2 * cy,
     };
 }
 
@@ -314,10 +579,11 @@ function crossings(vertices: Vertex[], layers: number[][]): number {
 function assignY(
     vertices: Vertex[],
     layers: number[][],
+    heights: readonly number[],
     options: LayoutOptions,
 ): number {
     const extent = (v: number) =>
-        vertices[v].node >= 0 ? options.nodeHeight : options.edgeGap;
+        vertices[v].node >= 0 ? heights[vertices[v].node] : options.edgeGap;
     // Minimum distance between the centres of two vertices stacked in a column.
     const gap = (a: number, b: number) =>
         (extent(a) + extent(b)) / 2 +

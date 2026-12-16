@@ -16,6 +16,7 @@ import {
 import type {
     AstViewData,
     ModuleGraph,
+    TypeGraph,
     TypeGraphViewData,
     WebviewMessage,
 } from '../shared/protocol';
@@ -76,6 +77,9 @@ export function activate(context: ExtensionContext): void {
         commands.registerCommand('xenomorph.showModuleGraphJson', graphCommand(true)),
         commands.registerCommand('xenomorph.showTypeGraph', () =>
             reportErrors(output, 'Type Graph', () => showTypeGraph(typesPanel)),
+        ),
+        commands.registerCommand('xenomorph.showTypeInGraph', () =>
+            reportErrors(output, 'Type Graph', () => showTypeAtCursor(typesPanel)),
         ),
         commands.registerCommand('xenomorph.restartLsp', () =>
             lsp.restart('manual command'),
@@ -176,6 +180,48 @@ async function showTypeGraph(
         return;
     }
     const roots = picked.map((item) => item.label);
+    showTypes(typesPanel, graph, roots);
+}
+
+/** Opens the type graph for the type name under the cursor. */
+async function showTypeAtCursor(
+    typesPanel: ViewPanel<TypeGraphViewData>,
+): Promise<void> {
+    const editor = window.activeTextEditor;
+    if (editor?.document.languageId !== 'xenomorph') {
+        void window.showInformationMessage('Open a Xenomorph document first.');
+        return;
+    }
+    const range = editor.document.getWordRangeAtPosition(
+        editor.selection.active,
+        /[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*/,
+    );
+    const word = range && editor.document.getText(range);
+    if (!word) {
+        void window.showInformationMessage('Place the cursor on a type name.');
+        return;
+    }
+    const folder = await resolveWorkspaceFolder();
+    if (!folder) {
+        return;
+    }
+    const graph = await typeGraph(folder);
+    // Fall back to the unqualified name, e.g. `TS::symbol` -> `symbol`.
+    const name = [word, word.split('::').pop()].find((candidate) =>
+        graph.types.some((type) => type.name === candidate),
+    );
+    if (!name) {
+        void window.showInformationMessage(`'${word}' is not a known type.`);
+        return;
+    }
+    showTypes(typesPanel, graph, [name]);
+}
+
+function showTypes(
+    typesPanel: ViewPanel<TypeGraphViewData>,
+    graph: TypeGraph,
+    roots: string[],
+): void {
     typesPanel.show(`Xenomorph Type Graph · ${roots.join(', ')}`, { graph, roots });
 }
 

@@ -84,6 +84,12 @@
                 "icon": "$(symbol-class)"
             },
             {
+                "command": "xenomorph.showTypeInGraph",
+                "title": "Show Type in Type Graph",
+                "category": "Xenomorph",
+                "icon": "$(symbol-class)"
+            },
+            {
                 "command": "xenomorph.restartLsp",
                 "title": "Restart LSP Server",
                 "category": "Xenomorph",
@@ -193,6 +199,19 @@
                     "command": "xenomorph.showTypeGraph",
                     "when": "editorLangId == xenomorph",
                     "group": "navigation"
+                }
+            ],
+            "editor/context": [
+                {
+                    "command": "xenomorph.showTypeInGraph",
+                    "when": "editorLangId == xenomorph",
+                    "group": "navigation@100"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "xenomorph.showTypeInGraph",
+                    "when": "editorLangId == xenomorph"
                 }
             ]
         }

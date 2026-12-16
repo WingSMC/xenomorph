@@ -9,7 +9,8 @@
         "noEmit": true,
         "skipLibCheck": true,
         "isolatedModules": true,
-        "verbatimModuleSyntax": false
+        "verbatimModuleSyntax": false,
+        "allowImportingTsExtensions": true
     },
-    "include": ["src/extension", "src/shared"]
+    "include": ["src/extension", "src/shared", "test"]
 }

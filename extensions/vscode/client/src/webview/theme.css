@@ -33,6 +33,39 @@ button:hover {
     background: var(--vscode-button-secondaryHoverBackground);
 }
 
+button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+button:disabled:hover {
+    background: var(--vscode-button-secondaryBackground);
+}
+
+select,
+input[type='text'],
+input[type='search'] {
+    padding: 3px 6px;
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    border-radius: 2px;
+    color: var(--vscode-dropdown-foreground);
+    background: var(--vscode-dropdown-background);
+    font: inherit;
+}
+
+input[type='text'],
+input[type='search'] {
+    border-color: var(--vscode-input-border, transparent);
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+}
+
+select:focus-visible,
+input:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
 button:focus-visible {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: 1px;
