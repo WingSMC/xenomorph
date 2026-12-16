@@ -333,7 +333,7 @@ static NULL: XenoType = XenoType {
 };
 
 static BOOL: XenoType = XenoType {
-    name: "bool",
+    name: xenomorph_plugin_api::syntax::literal_names::BOOL,
     documentation: Some(
         "The boolean type represents a value that can be either true (1) or false (0).",
     ),
@@ -342,14 +342,14 @@ static BOOL: XenoType = XenoType {
 };
 
 static NUMBER: XenoType = XenoType {
-    name: "number",
+    name: xenomorph_plugin_api::syntax::literal_names::NUMBER,
     documentation: Some("The number type represents a numeric value."),
     generic_params: None,
     parents: Some(NUMBER_PARENT),
 };
 
 static INTEGER: XenoType = XenoType {
-    name: "integer",
+    name: xenomorph_plugin_api::syntax::literal_names::INTEGER,
     documentation: Some(
         "The integer type represents a whole number. Generalizes i128, u128 and bigint.",
     ),
@@ -497,7 +497,7 @@ static DURATION: XenoType = XenoType {
 };
 
 pub static STRING: XenoType = XenoType {
-    name: "string",
+    name: xenomorph_plugin_api::syntax::literal_names::STRING,
     documentation: Some("The string type represents a sequence of characters."),
     generic_params: None,
     parents: Some(STRING_PARENT),
@@ -687,7 +687,7 @@ static SEMVER: XenoType = XenoType {
 static DICT: XenoType = XenoType {
     name: "Dict",
     documentation: Some(
-        "The Dict type represents a collection of key-value pairs, where each key is unique and maps to a corresponding value.",
+        "A dictionary is a collection of key-value pairs, where each key is unique and maps to a corresponding value.",
     ),
     generic_params: Some(&[
         &GenericParam {
@@ -874,6 +874,103 @@ pub static BUILTIN_TRAITS: &[&XenoTrait] = &[
     &TYPE_REFERENCE,
     &ANNOTATION,
 ];
+
+/// Source type names for lookup and pattern matching. The declarations own the spellings.
+pub mod type_names {
+    pub const NUMERIC: &str = super::NUMERIC.name;
+    pub const HAS_LENGTH: &str = super::HAS_LENGTH.name;
+    pub const KEY_TRAIT: &str = super::KEY_TRAIT.name;
+    pub const STRUCT: &str = super::STRUCT.name;
+    pub const ENUM: &str = super::ENUM.name;
+    pub const EXPRESSION: &str = super::EXPRESSION.name;
+    pub const LITERAL: &str = super::LITERAL.name;
+    pub const NUMBER_LITERAL: &str = super::NUMBER_LITERAL.name;
+    pub const INTEGER_LITERAL: &str = super::INTEGER_LITERAL.name;
+    pub const STRING_LITERAL: &str = super::STRING_LITERAL.name;
+    pub const REGEX_LITERAL: &str = super::REGEX_LITERAL.name;
+    pub const BOOL_LITERAL: &str = super::BOOL_LITERAL.name;
+    pub const STRING_LITERAL_SUM: &str = super::STRING_LITERAL_SUM.name;
+    pub const LITERAL_SUM: &str = super::LITERAL_SUM.name;
+    pub const IDENTIFIER: &str = super::IDENTIFIER.name;
+    pub const TYPE_REFERENCE: &str = super::TYPE_REFERENCE.name;
+    pub const ANNOTATION: &str = super::ANNOTATION.name;
+    pub const TYPE: &str = super::TYPE.name;
+    pub const NEVER: &str = super::NEVER.name;
+    pub const ANY: &str = super::ANY.name;
+    pub const NULL: &str = super::NULL.name;
+    pub const BOOL: &str = super::BOOL.name;
+    pub const NUMBER: &str = super::NUMBER.name;
+    pub const INTEGER: &str = super::INTEGER.name;
+    pub const I4: &str = super::I4.name;
+    pub const I8: &str = super::I8.name;
+    pub const I16: &str = super::I16.name;
+    pub const I32: &str = super::I32.name;
+    pub const I64: &str = super::I64.name;
+    pub const I128: &str = super::I128.name;
+    pub const U4: &str = super::U4.name;
+    pub const U8: &str = super::U8.name;
+    pub const U16: &str = super::U16.name;
+    pub const U32: &str = super::U32.name;
+    pub const U64: &str = super::U64.name;
+    pub const U128: &str = super::U128.name;
+    pub const F32: &str = super::F32.name;
+    pub const F64: &str = super::F64.name;
+    pub const BIGINT: &str = super::BIGINT.name;
+    pub const DECIMAL: &str = super::DECIMAL.name;
+    pub const DATE: &str = super::DATE.name;
+    pub const DATETIME: &str = super::DATETIME.name;
+    pub const DURATION: &str = super::DURATION.name;
+    pub const STRING: &str = super::STRING.name;
+    pub const CHAR: &str = super::CHAR.name;
+    pub const UUID: &str = super::UUID.name;
+    pub const REGEX: &str = super::REGEX.name;
+    pub const IP: &str = super::IP.name;
+    pub const IPV4: &str = super::IPV4.name;
+    pub const IPV6: &str = super::IPV6.name;
+    pub const HOSTNAME: &str = super::HOSTNAME.name;
+    pub const EMAIL: &str = super::EMAIL.name;
+    pub const URL: &str = super::URL.name;
+    pub const BINARY: &str = super::BINARY.name;
+    pub const FILE: &str = super::FILE.name;
+    pub const FORM: &str = super::FORM.name;
+    pub const TAGGED: &str = super::TAGGED.name;
+    pub const JSON: &str = super::JSON.name;
+    pub const XML: &str = super::XML.name;
+    pub const YAML: &str = super::YAML.name;
+    pub const TOML: &str = super::TOML.name;
+    pub const CSV: &str = super::CSV.name;
+    pub const TSV: &str = super::TSV.name;
+    pub const SEMVER: &str = super::SEMVER.name;
+    pub const DICT: &str = super::DICT.name;
+    pub const ARRAY: &str = super::ARRAY.name;
+    pub const PICK: &str = super::PICK.name;
+    pub const OMIT: &str = super::OMIT.name;
+    pub const KEYOF: &str = super::KEYOF.name;
+    pub const REQUIRED: &str = super::REQUIRED.name;
+    pub const PARTIAL: &str = super::PARTIAL.name;
+    pub const COMPLETE: &str = super::COMPLETE.name;
+
+    pub const STRUCT_UTILITIES: &[&str] = &[PICK, OMIT, PARTIAL, COMPLETE];
+
+    /// Signedness and bit width of a fixed-width integer type.
+    pub fn integer_layout(name: &str) -> Option<(bool, u32)> {
+        Some(match name {
+            I4 => (true, 4),
+            I8 => (true, 8),
+            I16 => (true, 16),
+            I32 => (true, 32),
+            I64 => (true, 64),
+            I128 => (true, 128),
+            U4 => (false, 4),
+            U8 => (false, 8),
+            U16 => (false, 16),
+            U32 => (false, 32),
+            U64 => (false, 64),
+            U128 => (false, 128),
+            _ => return None,
+        })
+    }
+}
 
 #[cfg(test)]
 mod tests {

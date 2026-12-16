@@ -146,7 +146,7 @@ pub fn use_type_override<'a>(
     namespace: &str,
     source: &str,
 ) -> Option<&'a crate::parser::Expr> {
-    let name = format!("{namespace}::usetype");
+    let name = format!("{namespace}::{}", annotation_names::USETYPE);
     annotations
         .iter()
         .find(|annotation| annotation.ident.text(source) == name)?
@@ -348,6 +348,26 @@ pub static ANNOTATION_VALUE_PARAM: XenoParam = XenoParam {
     constraint: XenoConstraint::Trait(&ANNOTATION),
     optional: false,
 };
+
+/// Source annotation names for lookup and pattern matching. The declarations own the spellings.
+pub mod annotation_names {
+    pub const USETYPE: &str = super::USETYPE.name;
+    pub const MIN: &str = super::MIN.name;
+    pub const MAX: &str = super::MAX.name;
+    pub const GT: &str = super::GT.name;
+    pub const LT: &str = super::LT.name;
+    pub const MULTIPLEOF: &str = super::MULTIPLEOF.name;
+    pub const LEN: &str = super::LEN.name;
+    pub const MINLEN: &str = super::MINLEN.name;
+    pub const MAXLEN: &str = super::MAXLEN.name;
+    pub const MATCH: &str = super::MATCH.name;
+    pub const DEPRECATED: &str = super::DEPRECATED.name;
+    pub const DEFAULT: &str = super::DEFAULT.name;
+    pub const DEFAULT_IF_MISSING: &str = super::DEFAULT_IF_MISSING.name;
+    pub const IF: &str = super::IF.name;
+    pub const ELSEIF: &str = super::ELSEIF.name;
+    pub const ELSE: &str = super::ELSE.name;
+}
 
 #[cfg(test)]
 mod tests {

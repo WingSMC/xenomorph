@@ -335,10 +335,14 @@ impl Literal {
     }
     pub fn semantic_type_name<'a>(&self, source: &'a str) -> &'a str {
         match self {
-            Literal::Int(literal) => literal.cast.map_or("integer", |target| target.text(source)),
-            Literal::Float(literal) => literal.cast.map_or("number", |target| target.text(source)),
-            Literal::String(_, _) => "string",
-            Literal::Boolean(_, _) => "bool",
+            Literal::Int(literal) => literal
+                .cast
+                .map_or(literal_names::INTEGER, |target| target.text(source)),
+            Literal::Float(literal) => literal
+                .cast
+                .map_or(literal_names::NUMBER, |target| target.text(source)),
+            Literal::String(_, _) => literal_names::STRING,
+            Literal::Boolean(_, _) => literal_names::BOOL,
         }
     }
     pub fn source_text(&self, source: &str) -> String {
@@ -347,6 +351,14 @@ impl Literal {
             None => self.token().text(source).to_string(),
         }
     }
+}
+
+/// Default source types of uncast literals, shared with the semantic declarations.
+pub mod literal_names {
+    pub const INTEGER: &str = "integer";
+    pub const NUMBER: &str = "number";
+    pub const STRING: &str = "string";
+    pub const BOOL: &str = "bool";
 }
 
 impl Expr {

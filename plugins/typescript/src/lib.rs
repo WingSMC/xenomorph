@@ -5,6 +5,7 @@ use std::collections::{
 };
 use std::fs;
 use std::path::PathBuf;
+use xenomorph_common::plugin_names;
 
 use xenomorph_common::config::{
     Config,
@@ -24,8 +25,10 @@ use xenomorph_common::parser::{
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
+    annotation_names as ann,
     required_form_type_diagnostic,
     simple_to_owned_type,
+    type_names as ty,
     type_to_owned_type,
     unsupported_target_type_diagnostic,
     use_type_override,
@@ -62,11 +65,20 @@ mod zod;
 
 // ── Plugin registration ─────────────────────────────────────────────
 
+plugin_names! {
+    "TS",
+    SYMBOL => "symbol",
+    ENUM_DISCRIMINANT => "enum_discriminant",
+    ENUM_VALUE => "enum_value",
+    ZOD => "zod",
+    AS_VALUE => "as_value",
+}
+
 static NAME: &str = "typescript";
 static VERSION: &str = env!("CARGO_PKG_VERSION");
 static PLUGIN: XenoPlugin = XenoPlugin {
     name: NAME,
-    namespace: "TS",
+    namespace: NAMESPACE,
     version: VERSION,
     initialize: None,
     shutdown: None,
@@ -79,7 +91,7 @@ static PLUGIN: XenoPlugin = XenoPlugin {
 };
 
 static SYMBOL: SemanticType = SemanticType {
-    name: "symbol",
+    name: local::SYMBOL,
     documentation: Some("The JavaScript symbol primitive."),
     generic_params: None,
     parents: Some(&[XenoParent::Trait(&KEY_TRAIT)]),
@@ -98,7 +110,7 @@ static ENUM_TARGET_PARAM: XenoParam = XenoParam {
 };
 
 static ENUM_DISCRIMINANT: XenoAnnotation = XenoAnnotation {
-    name: "enum_discriminant",
+    name: local::ENUM_DISCRIMINANT,
     documentation: Some(
         "Names the discriminant field of a tagged-union enum, e.g. `@TS::enum_discriminant(\"type\")`. Defaults to `kind`.",
     ),
@@ -108,7 +120,7 @@ static ENUM_DISCRIMINANT: XenoAnnotation = XenoAnnotation {
 };
 
 static ENUM_VALUE: XenoAnnotation = XenoAnnotation {
-    name: "enum_value",
+    name: local::ENUM_VALUE,
     documentation: Some(
         "Names the payload field of a tagged-union enum, e.g. `@TS::enum_value(\"data\")`. Defaults to `value`.",
     ),
@@ -118,7 +130,7 @@ static ENUM_VALUE: XenoAnnotation = XenoAnnotation {
 };
 
 static ZOD: XenoAnnotation = XenoAnnotation {
-    name: "zod",
+    name: local::ZOD,
     documentation: Some(
         "Generates an exported Zod schema `<Type>ZodSchema` for this declaration, plus module-private schemas for the types it references.",
     ),
@@ -128,7 +140,7 @@ static ZOD: XenoAnnotation = XenoAnnotation {
 };
 
 static AS_VALUE: XenoAnnotation = XenoAnnotation {
-    name: "as_value",
+    name: local::AS_VALUE,
     documentation: Some(
         "Generates a literal sum as a constant array `const T = [...] as const` with `type T = (typeof T)[number]`. Values keep declaration order; repeated values keep their first occurrence.",
     ),
@@ -137,7 +149,7 @@ static AS_VALUE: XenoAnnotation = XenoAnnotation {
     variadic: false,
 };
 
-pub(crate) const AS_VALUE_ANNOTATION: &str = "TS::as_value";
+pub(crate) const AS_VALUE_ANNOTATION: &str = qualified::AS_VALUE;
 
 const DEFAULT_ENUM_DISCRIMINANT: &str = "kind";
 const DEFAULT_ENUM_VALUE: &str = "value";
@@ -154,13 +166,12 @@ fn as_value_annotation<'a>(annotations: &'a [Annotation], source: &str) -> Optio
         .find(|annotation| annotation.ident.text(source) == AS_VALUE_ANNOTATION)
 }
 
-/// The string argument of `@TS::{local}(...)`, with the annotation's name token.
+/// The string argument of a qualified enum annotation, with its name token.
 fn enum_field_annotation<'a>(
     annotations: &'a [Annotation],
-    local: &str,
+    name: &str,
     source: &str,
 ) -> Option<(&'a str, TokenData)> {
-    let name = format!("TS::{local}");
     annotations
         .iter()
         .find(|annotation| annotation.ident.text(source) == name)
@@ -174,12 +185,12 @@ fn enum_field_annotation<'a>(
 
 /// The discriminant and payload field names of a tagged-union enum.
 fn enum_field_names<'a>(annotations: &'a [Annotation], source: &str) -> (&'a str, &'a str) {
-    let field = |local, default| {
-        enum_field_annotation(annotations, local, source).map_or(default, |(value, _)| value)
+    let field = |name, default| {
+        enum_field_annotation(annotations, name, source).map_or(default, |(value, _)| value)
     };
     (
-        field("enum_discriminant", DEFAULT_ENUM_DISCRIMINANT),
-        field("enum_value", DEFAULT_ENUM_VALUE),
+        field(qualified::ENUM_DISCRIMINANT, DEFAULT_ENUM_DISCRIMINANT),
+        field(qualified::ENUM_VALUE, DEFAULT_ENUM_VALUE),
     )
 }
 
@@ -223,8 +234,8 @@ impl<'src> AnalyzerListener<'src> for TsAnalyzer {
         if discriminant != value {
             return;
         }
-        let location = enum_field_annotation(&ty.1, "enum_value", source)
-            .or_else(|| enum_field_annotation(&ty.1, "enum_discriminant", source))
+        let location = enum_field_annotation(&ty.1, qualified::ENUM_VALUE, source)
+            .or_else(|| enum_field_annotation(&ty.1, qualified::ENUM_DISCRIMINANT, source))
             .map(|(_, token)| token);
         if let Some(location) = location {
             errors.push(XenoDiagnostic {
@@ -275,7 +286,7 @@ fn configured_generator(config: &Config) -> TsGenerator {
     let mut generator = TsGenerator::new();
     generator.workdir = config.workdir.clone();
     let plugin_configs = &config.plugins.config;
-    if let Some(ConfigValue::Table(ts_config)) = plugin_configs.get("typescript") {
+    if let Some(ConfigValue::Table(ts_config)) = plugin_configs.get(NAME) {
         if let Some(value) = ts_config.get("form_type") {
             generator.form_type = value
                 .as_str()
@@ -405,14 +416,15 @@ impl<'src> AnalyzerListener<'src> for TsGenerator {
             self.out.push_str(&zod.imports);
         }
 
-        self.needs_tags = used.contains("tagged") || (used.contains("form") && !self.form_generic);
+        self.needs_tags =
+            used.contains(ty::TAGGED) || (used.contains(ty::FORM) && !self.form_generic);
         if self.needs_tags {
             let from = ts_import_specifier(&self.module_path, TAG_MODULE);
             self.out.push_str(&format!(
                 "import type {{ Tagged as $Tagged }} from \"{from}\";\n"
             ));
         }
-        if used.contains("form") {
+        if used.contains(ty::FORM) {
             let target = if self.form_generic {
                 format!("{form_type}<T>")
             } else {
@@ -683,7 +695,7 @@ fn generate_type_decl_in(
             .collect();
     let deprecated =
         t.1.iter()
-            .find(|annotation| annotation.ident.text(source) == "deprecated");
+            .find(|annotation| annotation.ident.text(source) == ann::DEPRECATED);
     let generic_params = format_generic_params(generics, source);
 
     // JSDoc
@@ -702,7 +714,7 @@ fn generate_type_decl_in(
         out.push_str(" */\n");
     }
 
-    if let Some(Expr::Type(override_type)) = use_type_override(&t.1, "TS", source) {
+    if let Some(Expr::Type(override_type)) = use_type_override(&t.1, NAMESPACE, source) {
         let ts = match override_type {
             Type::Simple(SimpleType::Literal(Literal::String(code, _))) => code.clone(),
             other => type_to_ts(other, source),
@@ -976,7 +988,7 @@ fn simple_type_to_ts(ty: &SimpleType, source: &str) -> String {
 }
 
 fn named_type_to_ts(name: &str, arguments: Option<&[SimpleType]>, source: &str) -> String {
-    if let ("Dict", Some([key, value])) = (name, arguments) {
+    if let (ty::DICT, Some([key, value])) = (name, arguments) {
         return format!(
             "Record<{}, {}>",
             simple_type_to_ts(key, source),
@@ -989,15 +1001,20 @@ fn named_type_to_ts(name: &str, arguments: Option<&[SimpleType]>, source: &str) 
         let optional = target.is_optional();
         let target = optional_aware_ts(target, source);
         match name {
-            "Keyof" if optional => return format!("keyof ({target})"),
-            "Keyof" => return format!("keyof {target}"),
-            "Required" => return format!("NonNullable<{target}>"),
-            "Complete" => return format!("Required<{target}>"),
+            ty::KEYOF if optional => return format!("keyof ({target})"),
+            ty::KEYOF => return format!("keyof {target}"),
+            ty::REQUIRED => return format!("NonNullable<{target}>"),
+            ty::COMPLETE => return format!("Required<{target}>"),
             _ => {}
         }
     }
 
-    let base = native_type_to_ts(name).unwrap_or(name);
+    let base = match name {
+        ty::PICK => "Pick",
+        ty::OMIT => "Omit",
+        ty::PARTIAL => "Partial",
+        _ => native_type_to_ts(name).unwrap_or(name),
+    };
     match arguments {
         None => base.to_string(),
         Some(arguments) => format!(
@@ -1027,7 +1044,7 @@ fn format_generic_params(
             .iter()
             .map(|(name, constraint)| {
                 match constraint.map(|constraint| constraint.text(source)) {
-                    Some("KeyTrait") => {
+                    Some(ty::KEY_TRAIT) => {
                         format!(
                             "{} extends string | number | bigint | symbol",
                             name.text(source)
@@ -1043,28 +1060,54 @@ fn format_generic_params(
 
 fn native_type_to_ts(name: &str) -> Option<&'static str> {
     Some(match name {
-        "string" | "char" | "uuid" | "email" | "url" | "hostname" | "ip" | "ipv4" | "ipv6"
-        | "semver" | "strong_password" | "date" | "datetime" | "duration" | "xml" | "yaml"
-        | "json" | "toml" | "csv" | "tsv" => "string",
-        "bool" => "boolean",
-        "number" | "i4" | "i8" | "i16" | "i32" | "u4" | "u8" | "u16" | "u32" | "f32" | "f64"
-        | "decimal" => "number",
-        "i64" | "i128" | "u64" | "u128" | "bigint" | "integer" => "bigint",
-        "binary" => "Uint8Array",
-        "file" => "File",
-        "form" => "$TypedForm",
-        "tagged" => "$Tagged",
-        "regex" => "RegExp",
-        "NEVER" => "never",
-        "any" => "any",
-        "null" => "null",
-        "TS::symbol" => "symbol",
+        ty::STRING
+        | ty::CHAR
+        | ty::UUID
+        | ty::EMAIL
+        | ty::URL
+        | ty::HOSTNAME
+        | ty::IP
+        | ty::IPV4
+        | ty::IPV6
+        | ty::SEMVER
+        | ty::DATE
+        | ty::DATETIME
+        | ty::DURATION
+        | ty::XML
+        | ty::YAML
+        | ty::JSON
+        | ty::TOML
+        | ty::CSV
+        | ty::TSV => "string",
+        ty::BOOL => "boolean",
+        ty::NUMBER
+        | ty::I4
+        | ty::I8
+        | ty::I16
+        | ty::I32
+        | ty::U4
+        | ty::U8
+        | ty::U16
+        | ty::U32
+        | ty::F32
+        | ty::F64
+        | ty::DECIMAL => "number",
+        ty::I64 | ty::I128 | ty::U64 | ty::U128 | ty::BIGINT | ty::INTEGER => "bigint",
+        ty::BINARY => "Uint8Array",
+        ty::FILE => "File",
+        ty::FORM => "$TypedForm",
+        ty::TAGGED => "$Tagged",
+        ty::REGEX => "RegExp",
+        ty::NEVER => "never",
+        ty::ANY => "any",
+        ty::NULL => "null",
+        qualified::SYMBOL => "symbol",
         _ => return None,
     })
 }
 
 fn has_native_typescript_mapping(name: &str) -> bool {
-    name == "Dict" || native_type_to_ts(name).is_some()
+    name == ty::DICT || native_type_to_ts(name).is_some()
 }
 
 fn literal_to_ts(lit: &Literal, source: &str) -> String {
@@ -1096,7 +1139,8 @@ fn integer_uses_bigint(integer: &IntLiteral, source: &str) -> bool {
 }
 
 fn value_uses_bigint(value: &impl std::fmt::Display, cast: Option<&str>) -> bool {
-    if cast.is_some_and(|cast| matches!(cast, "i64" | "i128" | "u64" | "u128" | "bigint")) {
+    if cast.is_some_and(|cast| matches!(cast, ty::I64 | ty::I128 | ty::U64 | ty::U128 | ty::BIGINT))
+    {
         return true;
     }
 
@@ -1106,7 +1150,7 @@ fn value_uses_bigint(value: &impl std::fmt::Display, cast: Option<&str>) -> bool
 }
 
 fn format_annotation(annotation: &Annotation, source: &str) -> String {
-    if annotation.ident.text(source) == "deprecated" {
+    if annotation.ident.text(source) == ann::DEPRECATED {
         return match annotation.params.first() {
             Some(Expr::Type(Type::Simple(SimpleType::Literal(Literal::String(reason, _))))) => {
                 format!("@deprecated {}", reason.replace("*/", "* /"))
@@ -1139,7 +1183,7 @@ fn expr_to_ts(expr: &Expr, source: &str) -> String {
 }
 
 fn ts_type_is_optional(ty: &OwnedType, hierarchy: &TypeHierarchy) -> bool {
-    hierarchy.is_assignable_to(&OwnedType::named("null"), ty)
+    hierarchy.is_assignable_to(&OwnedType::named(ty::NULL), ty)
         || matches!(ty, OwnedType::Optional(_))
 }
 
@@ -1181,7 +1225,7 @@ fn referenced_type_names<'a>(ast: &[Declaration], source: &'a str) -> HashSet<&'
     let mut names = HashSet::new();
     for decl in ast {
         if let Declaration::Type { ty, .. } = decl {
-            match use_type_override(&ty.1, "TS", source) {
+            match use_type_override(&ty.1, NAMESPACE, source) {
                 Some(Expr::Type(override_type)) => complex(override_type, source, &mut names),
                 _ => complex(&ty.0, source, &mut names),
             }
@@ -1201,7 +1245,7 @@ fn reexport_specifiers(name: &str, definition: &TypeDefinition) -> Vec<(String, 
         _ => false,
     };
     let constant = || vec![(name.to_string(), false)];
-    if definition.use_type("TS").is_some() {
+    if definition.use_type(NAMESPACE).is_some() {
         return vec![(name.to_string(), true)];
     }
     if definition

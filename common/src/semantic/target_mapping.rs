@@ -1,4 +1,5 @@
 use crate::parser::SimpleType;
+use crate::semantic::type_names as ty;
 use crate::{
     TokenData,
     XenoDiagSeverity,
@@ -50,8 +51,8 @@ pub fn required_file_type_diagnostic(
 ) -> Option<XenoDiagnostic> {
     let error = configuration_error?;
     let mut diagnostic =
-        unsupported_target_type_diagnostic(target, ty, hierarchy, source, |name| name != "file")?;
-    diagnostic.message = format!("{target} cannot represent type 'file': {error}");
+        unsupported_target_type_diagnostic(target, ty, hierarchy, source, |name| name != ty::FILE)?;
+    diagnostic.message = format!("{target} cannot represent type '{}': {error}", ty::FILE);
     Some(diagnostic)
 }
 
@@ -64,8 +65,8 @@ pub fn required_form_type_diagnostic(
 ) -> Option<XenoDiagnostic> {
     let error = configuration_error?;
     let mut diagnostic =
-        unsupported_target_type_diagnostic(target, ty, hierarchy, source, |name| name != "form")?;
-    diagnostic.message = format!("{target} cannot represent type 'form': {error}");
+        unsupported_target_type_diagnostic(target, ty, hierarchy, source, |name| name != ty::FORM)?;
+    diagnostic.message = format!("{target} cannot represent type '{}': {error}", ty::FORM);
     Some(diagnostic)
 }
 

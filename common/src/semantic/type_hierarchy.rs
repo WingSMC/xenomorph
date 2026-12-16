@@ -1,3 +1,7 @@
+use crate::semantic::{
+    annotation_names as ann,
+    type_names as ty,
+};
 use std::collections::{
     HashMap,
     HashSet,
@@ -193,7 +197,7 @@ pub fn dict_arguments(ty: &OwnedType) -> Option<(&OwnedType, &OwnedType)> {
             module_path: None,
             name,
             arguments,
-        } if name == "Dict" => match arguments.as_slice() {
+        } if name == ty::DICT => match arguments.as_slice() {
             [key, value] => Some((key, value)),
             _ => None,
         },
@@ -224,10 +228,10 @@ pub enum OwnedLiteral {
 impl OwnedLiteral {
     pub fn semantic_type_name(&self) -> &str {
         match self {
-            Self::Integer { cast, .. } => cast.as_deref().unwrap_or("integer"),
-            Self::Float { cast, .. } => cast.as_deref().unwrap_or("number"),
-            Self::String(_) => "string",
-            Self::Boolean(_) => "bool",
+            Self::Integer { cast, .. } => cast.as_deref().unwrap_or(ty::INTEGER),
+            Self::Float { cast, .. } => cast.as_deref().unwrap_or(ty::NUMBER),
+            Self::String(_) => ty::STRING,
+            Self::Boolean(_) => ty::BOOL,
         }
     }
 
@@ -263,14 +267,14 @@ impl OwnedLiteral {
                 ..
             } => cast.clone().unwrap_or_else(|| {
                 match representation.size {
-                    FloatSize::F32 => "f32",
-                    FloatSize::F64 => "f64",
-                    FloatSize::Decimal => "decimal",
+                    FloatSize::F32 => ty::F32,
+                    FloatSize::F64 => ty::F64,
+                    FloatSize::Decimal => ty::DECIMAL,
                 }
                 .to_string()
             }),
-            Self::String(_) => "string".to_string(),
-            Self::Boolean(_) => "bool".to_string(),
+            Self::String(_) => ty::STRING.to_string(),
+            Self::Boolean(_) => ty::BOOL.to_string(),
         }
     }
 
@@ -478,7 +482,7 @@ pub struct TypeDefinition {
 impl TypeDefinition {
     /// The argument of the declaration's `@{namespace}::usetype(...)`.
     pub fn use_type(&self, namespace: &str) -> Option<&OwnedType> {
-        let name = format!("{namespace}::usetype");
+        let name = format!("{namespace}::{}", ann::USETYPE);
         self.annotations
             .iter()
             .find(|annotation| annotation.name == name)?
@@ -1130,7 +1134,7 @@ impl TypeHierarchy {
                     .map(|item| self.evaluate_type_inner(item, context, resolving))
                     .collect::<Result<Vec<_>, _>>()?;
                 if self.intersection_is_never_in(&items, context) {
-                    Ok(OwnedType::named("NEVER"))
+                    Ok(OwnedType::named(ty::NEVER))
                 } else {
                     Ok(OwnedType::Intersection(items))
                 }
@@ -1198,7 +1202,7 @@ impl TypeHierarchy {
                 .map(|body| substitute_owned_type(body, &substitutions))
             {
                 if self.intersection_is_never_in(&items, definition.module_path.as_deref()) {
-                    return Ok(OwnedType::named("NEVER"));
+                    return Ok(OwnedType::named(ty::NEVER));
                 }
             }
         }
@@ -1253,8 +1257,8 @@ impl TypeHierarchy {
         resolving: &mut HashSet<String>,
     ) -> Result<Option<OwnedType>, TypeEvaluationError> {
         let result = match (name, arguments) {
-            ("Required", [inner]) => required_type(inner.clone()),
-            ("Keyof", [target]) => {
+            (ty::REQUIRED, [inner]) => required_type(inner.clone()),
+            (ty::KEYOF, [target]) => {
                 let Some(variants) = self.resolve_struct_variants(target, context, resolving)?
                 else {
                     return Ok(None);
@@ -1272,7 +1276,7 @@ impl TypeHierarchy {
                 }
                 OwnedType::Sum(keys)
             }
-            ("Pick", [target, keys]) => {
+            (ty::PICK, [target, keys]) => {
                 let Some(variants) = self.resolve_struct_variants(target, context, resolving)?
                 else {
                     return Ok(None);
@@ -1283,7 +1287,7 @@ impl TypeHierarchy {
                 let common = common_struct_shape(variants);
                 let extra = common.extra_value_type();
                 if extra.is_none() {
-                    validate_struct_keys("Pick", target, &common.fields, &keys)?;
+                    validate_struct_keys(ty::PICK, target, &common.fields, &keys)?;
                 }
                 OwnedType::Struct(
                     keys.iter()
@@ -1304,7 +1308,7 @@ impl TypeHierarchy {
                         .collect(),
                 )
             }
-            ("Omit", [target, keys]) => {
+            (ty::OMIT, [target, keys]) => {
                 let Some(variants) = self.resolve_struct_variants(target, context, resolving)?
                 else {
                     return Ok(None);
@@ -1317,7 +1321,7 @@ impl TypeHierarchy {
                         .iter()
                         .flat_map(|variant| variant.fields.iter().cloned())
                         .collect::<Vec<_>>();
-                    validate_struct_keys("Omit", target, &all_fields, &keys)?;
+                    validate_struct_keys(ty::OMIT, target, &all_fields, &keys)?;
                 }
                 let mut common = common_struct_shape(variants);
                 common
@@ -1325,14 +1329,14 @@ impl TypeHierarchy {
                     .retain(|field| !keys.iter().any(|key| key == &field.name));
                 common.into_type()
             }
-            ("Partial", [target]) => {
+            (ty::PARTIAL, [target]) => {
                 let Some(variants) = self.resolve_struct_variants(target, context, resolving)?
                 else {
                     return Ok(None);
                 };
                 map_struct_variants(variants, optional_type)
             }
-            ("Complete", [target]) => {
+            (ty::COMPLETE, [target]) => {
                 let Some(variants) = self.resolve_struct_variants(target, context, resolving)?
                 else {
                     return Ok(None);
@@ -1614,7 +1618,7 @@ impl TypeHierarchy {
                     ),
                     _ => unreachable!(),
                 };
-                if key.module_path.is_none() && key.name == "NEVER" {
+                if key.module_path.is_none() && key.name == ty::NEVER {
                     return Ok(Some(vec![]));
                 }
                 let Some(definition) = self.types.get(&key) else {
@@ -2010,7 +2014,7 @@ impl TypeHierarchy {
         match candidate {
             OwnedType::Optional(inner) => {
                 let domain = self.semantic_domain(inner, context, visiting);
-                domain.union(self.semantic_domain(&OwnedType::named("null"), context, visiting))
+                domain.union(self.semantic_domain(&OwnedType::named(ty::NULL), context, visiting))
             }
             OwnedType::Literal(literal) => self.semantic_domain(
                 &OwnedType::named(literal.semantic_type_name()),
@@ -2018,13 +2022,13 @@ impl TypeHierarchy {
                 visiting,
             ),
             OwnedType::Tuple(_) | OwnedType::Set(_) | OwnedType::Array(_) => {
-                self.semantic_domain(&OwnedType::named("array"), context, visiting)
+                self.semantic_domain(&OwnedType::named(ty::ARRAY), context, visiting)
             }
             OwnedType::Struct(_) => {
-                self.semantic_domain(&OwnedType::named("Dict"), context, visiting)
+                self.semantic_domain(&OwnedType::named(ty::DICT), context, visiting)
             }
             OwnedType::Enum(_) => {
-                self.semantic_domain(&OwnedType::named("Dict"), context, visiting)
+                self.semantic_domain(&OwnedType::named(ty::DICT), context, visiting)
             }
             OwnedType::Sum(items) => items
                 .iter()
@@ -2081,10 +2085,10 @@ impl TypeHierarchy {
         argument_context: Option<&str>,
         visiting: &mut HashSet<TypeKey>,
     ) -> SemanticDomain {
-        if key.module_path.is_none() && key.name == "NEVER" {
+        if key.module_path.is_none() && key.name == ty::NEVER {
             return SemanticDomain::Known(HashSet::new());
         }
-        if key.module_path.is_none() && key.name == "any" {
+        if key.module_path.is_none() && key.name == ty::ANY {
             return SemanticDomain::Unknown;
         }
         if key.module_path.is_none() && super::is_type_utility(&key.name) {
@@ -2125,7 +2129,7 @@ impl TypeHierarchy {
             let mut domain = SemanticDomain::Unknown;
             let mut has_specific_parent = false;
             for parent in &definition.parents {
-                if matches!(parent, OwnedType::Named { name, .. } if name == "any") {
+                if matches!(parent, OwnedType::Named { name, .. } if name == ty::ANY) {
                     continue;
                 }
                 has_specific_parent = true;
@@ -2158,7 +2162,7 @@ impl TypeHierarchy {
                 module_path: None,
                 name,
                 arguments,
-            } if name == "tagged" && arguments.len() == 2 => arguments.first(),
+            } if name == ty::TAGGED && arguments.len() == 2 => arguments.first(),
             _ => None,
         }
     }
@@ -2202,7 +2206,7 @@ impl TypeHierarchy {
             }
             OwnedType::Tuple(_) | OwnedType::Set(_) => {
                 return self.type_implements_trait_inner(
-                    &OwnedType::named("array"),
+                    &OwnedType::named(ty::ARRAY),
                     context,
                     required,
                     visited,
@@ -2213,7 +2217,7 @@ impl TypeHierarchy {
                     return true;
                 }
                 return self.type_implements_trait_inner(
-                    &OwnedType::named("Dict"),
+                    &OwnedType::named(ty::DICT),
                     context,
                     required,
                     visited,
@@ -2282,7 +2286,7 @@ impl TypeHierarchy {
                 arguments.as_slice(),
             ),
             OwnedType::Array(_) => {
-                let Some(key) = self.resolve_key("array", None) else {
+                let Some(key) = self.resolve_key(ty::ARRAY, None) else {
                     return false;
                 };
                 (key, &[][..])
@@ -2306,7 +2310,7 @@ impl TypeHierarchy {
         let Some(definition) = self.types.get(&key) else {
             return false;
         };
-        if key.module_path.is_none() && key.name == "NEVER" {
+        if key.module_path.is_none() && key.name == ty::NEVER {
             return true;
         }
         if definition
@@ -2398,7 +2402,7 @@ impl TypeHierarchy {
         match &candidate {
             OwnedType::Optional(inner) => {
                 return self.is_assignable_to(inner, target)
-                    && self.is_assignable_to(&OwnedType::named("null"), target);
+                    && self.is_assignable_to(&OwnedType::named(ty::NULL), target);
             }
             OwnedType::Sum(items) => {
                 return !items.is_empty()
@@ -2430,7 +2434,7 @@ impl TypeHierarchy {
                 arguments,
             } = &resolved
             {
-                if matches!(name.as_str(), "form" | "tagged") && !arguments.is_empty() {
+                if matches!(name.as_str(), ty::FORM | ty::TAGGED) && !arguments.is_empty() {
                     let candidate = self.resolve_transparent_aliases(&candidate);
                     let mut current = &candidate;
                     while current != &resolved {
@@ -2446,7 +2450,7 @@ impl TypeHierarchy {
         match &target {
             OwnedType::Optional(inner) => {
                 self.is_assignable_to(&candidate, inner)
-                    || self.is_assignable_to(&candidate, &OwnedType::named("null"))
+                    || self.is_assignable_to(&candidate, &OwnedType::named(ty::NULL))
             }
             OwnedType::Generic {
                 constraint,
@@ -2510,9 +2514,9 @@ impl TypeHierarchy {
     fn number_literal_fits_unbounded(&self, candidate: &OwnedType, target: &OwnedType) -> bool {
         let wider: &[&str] = match candidate {
             OwnedType::Literal(OwnedLiteral::Integer { cast: None, .. }) => {
-                &["bigint", "f32", "decimal"]
+                &[ty::BIGINT, ty::F32, ty::DECIMAL]
             }
-            OwnedType::Literal(OwnedLiteral::Float { cast: None, .. }) => &["f32", "decimal"],
+            OwnedType::Literal(OwnedLiteral::Float { cast: None, .. }) => &[ty::F32, ty::DECIMAL],
             _ => return false,
         };
         wider
@@ -2544,7 +2548,7 @@ impl TypeHierarchy {
                 let Ok(Some(shape)) = self.struct_shape(target) else {
                     return false;
                 };
-                let null = OwnedType::named("null");
+                let null = OwnedType::named(ty::NULL);
                 fields.iter().all(|field| {
                     match shape.fields.iter().find(|known| known.name == field.name) {
                         Some(known) => self.is_assignable_to(&field.ty, &known.ty),
@@ -2582,7 +2586,7 @@ impl TypeHierarchy {
 
     fn is_never(&self, candidate: &OwnedType) -> bool {
         self.evaluate_type(candidate).is_ok_and(
-            |candidate| matches!(candidate, OwnedType::Named { name, .. } if name == "NEVER"),
+            |candidate| matches!(candidate, OwnedType::Named { name, .. } if name == ty::NEVER),
         )
     }
 
@@ -2622,7 +2626,7 @@ impl TypeHierarchy {
         target: &str,
         target_context: Option<&str>,
     ) -> bool {
-        if target == "any" && self.resolve_key(target, target_context).is_some() {
+        if target == ty::ANY && self.resolve_key(target, target_context).is_some() {
             return true;
         }
         let Some(target_key) = self.resolve_key(target, target_context) else {
@@ -2643,7 +2647,7 @@ impl TypeHierarchy {
         target: &TypeKey,
         visited: &mut HashSet<String>,
     ) -> bool {
-        if target.module_path.is_none() && target.name == "any" {
+        if target.module_path.is_none() && target.name == ty::ANY {
             return true;
         }
 
@@ -2651,7 +2655,7 @@ impl TypeHierarchy {
             OwnedType::Optional(inner) => {
                 return self.is_type_compatible_inner(inner, context, target, &mut visited.clone())
                     && self.is_type_compatible_inner(
-                        &OwnedType::named("null"),
+                        &OwnedType::named(ty::NULL),
                         context,
                         target,
                         &mut visited.clone(),
@@ -2667,7 +2671,7 @@ impl TypeHierarchy {
             }
             OwnedType::Tuple(_) | OwnedType::Set(_) => {
                 return self.is_type_compatible_inner(
-                    &OwnedType::named("array"),
+                    &OwnedType::named(ty::ARRAY),
                     context,
                     target,
                     visited,
@@ -2675,7 +2679,7 @@ impl TypeHierarchy {
             }
             OwnedType::Struct(_) => {
                 return self.is_type_compatible_inner(
-                    &OwnedType::named("Dict"),
+                    &OwnedType::named(ty::DICT),
                     context,
                     target,
                     visited,
@@ -2721,7 +2725,7 @@ impl TypeHierarchy {
                 arguments.as_slice(),
             ),
             OwnedType::Array(_) => {
-                let Some(key) = self.resolve_key("array", None) else {
+                let Some(key) = self.resolve_key(ty::ARRAY, None) else {
                     return false;
                 };
                 (key, &[][..])
@@ -2744,11 +2748,11 @@ impl TypeHierarchy {
         if let Some(base) = Self::tagged_base(candidate) {
             return self.is_type_compatible_inner(base, context, target, visited);
         }
-        if key.module_path.is_none() && key.name == "NEVER" {
+        if key.module_path.is_none() && key.name == ty::NEVER {
             return true;
         }
         let visit_key = format!("{:?}:{}", key.module_path, candidate.display_name());
-        if key.module_path.is_none() && key.name == "any" || !visited.insert(visit_key) {
+        if key.module_path.is_none() && key.name == ty::ANY || !visited.insert(visit_key) {
             return false;
         }
         let Some(definition) = self.types.get(&key) else {
@@ -2988,7 +2992,7 @@ impl TypeHierarchy {
 }
 
 fn is_null(candidate: &OwnedType) -> bool {
-    matches!(candidate, OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
+    matches!(candidate, OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty())
 }
 
 pub fn type_parents(ty: &Type, source: &str) -> Vec<OwnedType> {
@@ -2998,10 +3002,10 @@ pub fn type_parents(ty: &Type, source: &str) -> Vec<OwnedType> {
             .iter()
             .map(|item| simple_to_owned_type(item, source))
             .collect(),
-        Type::Sum(_) => vec![OwnedType::named("any")],
-        Type::Tuple(_) | Type::Set(_) => vec![OwnedType::named("array")],
-        Type::Struct(_) => vec![OwnedType::named("Dict")],
-        Type::Enum(_) => vec![OwnedType::named("any")],
+        Type::Sum(_) => vec![OwnedType::named(ty::ANY)],
+        Type::Tuple(_) | Type::Set(_) => vec![OwnedType::named(ty::ARRAY)],
+        Type::Struct(_) => vec![OwnedType::named(ty::DICT)],
+        Type::Enum(_) => vec![OwnedType::named(ty::ANY)],
     }
 }
 
@@ -3200,22 +3204,22 @@ fn map_struct_variants(
 
 fn narrowest_integer_type(representation: IntegerRepresentation) -> &'static str {
     let IntegerSize::Bits(bits) = representation.size else {
-        return "bigint";
+        return ty::BIGINT;
     };
     match (representation.signed, bits) {
-        (false, 0..=4) => "u4",
-        (false, 5..=8) => "u8",
-        (false, 9..=16) => "u16",
-        (false, 17..=32) => "u32",
-        (false, 33..=64) => "u64",
-        (false, 65..=128) => "u128",
-        (true, 0..=4) => "i4",
-        (true, 5..=8) => "i8",
-        (true, 9..=16) => "i16",
-        (true, 17..=32) => "i32",
-        (true, 33..=64) => "i64",
-        (true, 65..=128) => "i128",
-        _ => "bigint",
+        (false, 0..=4) => ty::U4,
+        (false, 5..=8) => ty::U8,
+        (false, 9..=16) => ty::U16,
+        (false, 17..=32) => ty::U32,
+        (false, 33..=64) => ty::U64,
+        (false, 65..=128) => ty::U128,
+        (true, 0..=4) => ty::I4,
+        (true, 5..=8) => ty::I8,
+        (true, 9..=16) => ty::I16,
+        (true, 17..=32) => ty::I32,
+        (true, 33..=64) => ty::I64,
+        (true, 65..=128) => ty::I128,
+        _ => ty::BIGINT,
     }
 }
 

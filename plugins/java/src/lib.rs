@@ -4,6 +4,7 @@ use std::collections::{
 };
 use std::fs;
 use std::path::PathBuf;
+use xenomorph_common::plugin_names;
 
 use xenomorph_common::config::{
     Config,
@@ -27,11 +28,13 @@ use xenomorph_common::parser::{
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
+    annotation_names as ann,
     declaration_annotations,
     is_type_utility,
     required_file_type_diagnostic,
     required_form_type_diagnostic,
     simple_to_owned_type,
+    type_names as ty,
     type_to_owned_type,
     unsupported_target_type_diagnostic,
     use_type_override,
@@ -64,11 +67,16 @@ use xenomorph_common::{
 
 // ── Plugin registration ─────────────────────────────────────────────
 
-static NAME: &str = "java";
+plugin_names! {
+    "java",
+    JSON_ELEMENT => "JsonElement",
+}
+
+const NAME: &str = NAMESPACE;
 static VERSION: &str = env!("CARGO_PKG_VERSION");
 static PLUGIN: XenoPlugin = XenoPlugin {
     name: NAME,
-    namespace: "java",
+    namespace: NAMESPACE,
     version: VERSION,
     initialize: None,
     shutdown: None,
@@ -184,6 +192,17 @@ lombok_annotation!(TO_STRING, "ToString", {
 lombok_annotation!(VALUE, "Value", { staticConstructor: String });
 lombok_annotation!(WITH, "With", { value: AccessLevel });
 
+mod lombok {
+    pub const ALL_ARGS_CONSTRUCTOR: &str = super::ALL_ARGS_CONSTRUCTOR.annotation.name;
+    pub const BUILDER: &str = super::BUILDER.annotation.name;
+    pub const DATA: &str = super::DATA.annotation.name;
+    pub const GETTER: &str = super::GETTER.annotation.name;
+    pub const NON_NULL: &str = super::NON_NULL.annotation.name;
+    pub const NO_ARGS_CONSTRUCTOR: &str = super::NO_ARGS_CONSTRUCTOR.annotation.name;
+    pub const SETTER: &str = super::SETTER.annotation.name;
+    pub const VALUE: &str = super::VALUE.annotation.name;
+}
+
 static LOMBOK_ANNOTATIONS: &[&LombokSpec] = &[
     &ACCESSORS,
     &ALL_ARGS_CONSTRUCTOR,
@@ -220,7 +239,7 @@ static ANNOTATIONS: &[&XenoAnnotation] = &[
 ];
 
 static JSON_ELEMENT: SemanticType = SemanticType {
-    name: "JsonElement",
+    name: local::JSON_ELEMENT,
     documentation: Some("Gson `com.google.gson.JsonElement`: any JSON value."),
     generic_params: None,
     parents: None,
@@ -299,7 +318,7 @@ impl<'a> DeclarationMetadata<'a> {
     fn new(docs: &'a Option<String>, ty: &'a XenoType, source: &str) -> Self {
         let annotation =
             ty.1.iter()
-                .find(|annotation| annotation.ident.text(source) == "deprecated");
+                .find(|annotation| annotation.ident.text(source) == ann::DEPRECATED);
         Self {
             docs: docs.as_deref(),
             deprecated: annotation.is_some(),
@@ -444,7 +463,7 @@ fn configured_generator(config: &Config) -> JavaGenerator {
     generator.form_type = configured_reference(config, "form_type");
     let plugin_configs = &config.plugins.config;
 
-    if let Some(ConfigValue::Table(cfg)) = plugin_configs.get("java") {
+    if let Some(ConfigValue::Table(cfg)) = plugin_configs.get(NAME) {
         generator.form_generic =
             matches!(cfg.get("form_generic"), Some(ConfigValue::Boolean(true)));
         if let Some(ConfigValue::String(output)) = cfg.get("output") {
@@ -519,7 +538,7 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
                         tags: vec![],
                         location: *name,
                         message: format!(
-                            "Java cannot represent '{type_name}' because it intersects a struct with a Dict. Replace it with @java::usetype(java::JsonElement)."
+                            "Java cannot represent '{type_name}' because it intersects a struct with a {}. Replace it with @{}::{}({}).", ty::DICT, NAMESPACE, ann::USETYPE, qualified::JSON_ELEMENT
                         ),
                         severity: XenoDiagSeverity::Err,
                     });
@@ -554,7 +573,7 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
                     self.has_tuples = true;
                 }
                 let lombok_decorators = collect_lombok_decorators(&t.1, &self.source);
-                if has_decorator(&self.class_annotations(&lombok_decorators), "Value") {
+                if has_decorator(&self.class_annotations(&lombok_decorators), lombok::VALUE) {
                     let defaulted = self.defaulted_fields(&t.0);
                     if !defaulted.is_empty() {
                         errors.push(XenoDiagnostic {
@@ -1220,7 +1239,7 @@ impl JavaGenerator {
             push_serialized_name(&mut field_block, &mut imports, &field.name, &java_name);
             if !matches!(field.ty, OwnedType::Optional(_)) && literal.is_none() {
                 field_block.push_str("    @NonNull\n");
-                register_lombok_import(&mut imports, "NonNull");
+                register_lombok_import(&mut imports, lombok::NON_NULL);
             }
             if let Some(literal) = literal {
                 field_block.push_str(&format!(
@@ -1336,7 +1355,7 @@ impl JavaGenerator {
             );
             if !nullable && literal.is_none() {
                 field_block.push_str("    @NonNull\n");
-                register_lombok_import(&mut imports, "NonNull");
+                register_lombok_import(&mut imports, lombok::NON_NULL);
             }
             if let Some(literal) = literal {
                 field_block.push_str(&format!(
@@ -1388,7 +1407,7 @@ impl JavaGenerator {
             field_block.push_str(&format!("    @SerializedName(\"item{index}\")\n"));
             if !self.is_nullable(item) && literal.is_none() {
                 field_block.push_str("    @NonNull\n");
-                register_lombok_import(&mut imports, "NonNull");
+                register_lombok_import(&mut imports, lombok::NON_NULL);
             }
             if let Some(literal) = literal {
                 field_block.push_str(&format!(
@@ -1449,7 +1468,7 @@ impl JavaGenerator {
     ) -> Option<String> {
         // Unsupported values were reported by `report_unsupported_defaults`.
         self.type_hierarchy
-            .type_annotation_any(ty, &["default", "defaultIfMissing"])
+            .type_annotation_any(ty, &[ann::DEFAULT, ann::DEFAULT_IF_MISSING])
             .and_then(|annotation| annotation.type_argument(0))
             .filter(|value| !is_null(value))
             .and_then(|value| {
@@ -1520,7 +1539,10 @@ impl JavaGenerator {
                 declaration_annotations(std::slice::from_ref(annotation), &self.source)
                     .into_iter()
                     .filter(|declared| {
-                        matches!(declared.name.as_str(), "default" | "defaultIfMissing")
+                        matches!(
+                            declared.name.as_str(),
+                            ann::DEFAULT | ann::DEFAULT_IF_MISSING
+                        )
                     })
                     .find_map(|declared| declared.type_argument(0).cloned())
                     .filter(|value| !is_null(value))
@@ -1578,7 +1600,7 @@ impl JavaGenerator {
             OwnedType::Tuple(items) => {
                 let (collection, element) = match target {
                     OwnedType::Array(element) => ("ArrayList", Some(element.as_ref())),
-                    OwnedType::Named { name, arguments } if name == "array" => {
+                    OwnedType::Named { name, arguments } if name == ty::ARRAY => {
                         ("ArrayList", arguments.first())
                     }
                     OwnedType::Set(set) => ("HashSet", Some(set.element_type.as_ref())),
@@ -1627,13 +1649,13 @@ impl JavaGenerator {
         let mut annotations: Vec<String> = Vec::new();
 
         if self.blanket_data {
-            push_decorator(&mut annotations, "Data");
+            push_decorator(&mut annotations, lombok::DATA);
         }
         if self.blanket_value {
-            push_decorator(&mut annotations, "Value");
+            push_decorator(&mut annotations, lombok::VALUE);
         }
         if self.blanket_builder {
-            push_decorator(&mut annotations, "Builder");
+            push_decorator(&mut annotations, lombok::BUILDER);
         }
         for decorator in type_lombok_decorators {
             push_decorator(&mut annotations, decorator);
@@ -1641,24 +1663,27 @@ impl JavaGenerator {
 
         // Without a no-args constructor Gson allocates via Unsafe and skips field initializers.
         let has = |name: &str| annotations.iter().any(|a| decorator_base(a) == name);
-        let no_args = !has("Value") && !has("NoArgsConstructor");
+        let no_args = !has(lombok::VALUE) && !has(lombok::NO_ARGS_CONSTRUCTOR);
         // Any explicit constructor suppresses the all-args one `@Builder` and `@Value` rely on.
-        let all_args = !has("AllArgsConstructor");
+        let all_args = !has(lombok::ALL_ARGS_CONSTRUCTOR);
         if no_args {
-            annotations.push("NoArgsConstructor".to_string());
+            annotations.push(lombok::NO_ARGS_CONSTRUCTOR.to_string());
         }
         if all_args {
-            annotations.push("AllArgsConstructor".to_string());
+            annotations.push(lombok::ALL_ARGS_CONSTRUCTOR.to_string());
         }
 
         // `@Data` and `@Value` already bundle getters (and setters for
         // `@Data`), so only add explicit accessors when neither is present.
-        let has_accessor_bundle = annotations
-            .iter()
-            .any(|a| matches!(decorator_base(a), "Data" | "Value" | "Getter" | "Setter"));
+        let has_accessor_bundle = annotations.iter().any(|a| {
+            matches!(
+                decorator_base(a),
+                lombok::DATA | lombok::VALUE | lombok::GETTER | lombok::SETTER
+            )
+        });
         if !has_accessor_bundle {
-            push_unique(&mut annotations, "Getter");
-            push_unique(&mut annotations, "Setter");
+            push_unique(&mut annotations, lombok::GETTER);
+            push_unique(&mut annotations, lombok::SETTER);
         }
 
         annotations
@@ -2098,7 +2123,7 @@ impl JavaGenerator {
         if let Some(override_type) = definition.and_then(|definition| definition.use_type(NAME)) {
             return self.use_type_to_java(override_type, imports);
         }
-        if name == "array" {
+        if name == ty::ARRAY {
             imports.insert("java.util.List".to_string());
             let element = arguments
                 .first()
@@ -2106,7 +2131,7 @@ impl JavaGenerator {
                 .unwrap_or_else(|| "Object".to_string());
             return format!("List<{element}>");
         }
-        if name == "Dict" {
+        if name == ty::DICT {
             imports.insert("java.util.Map".to_string());
             return match arguments {
                 [] => "Map<String, Object>".to_string(),
@@ -2121,10 +2146,10 @@ impl JavaGenerator {
             };
         }
 
-        if let ("tagged", [base, _]) = (name, arguments) {
+        if let (ty::TAGGED, [base, _]) = (name, arguments) {
             return self.owned_type_to_java(base, imports);
         }
-        if let ("form", [payload]) = (name, arguments) {
+        if let (ty::FORM, [payload]) = (name, arguments) {
             let Ok(code) = &self.form_type else {
                 return String::new();
             };
@@ -2138,7 +2163,7 @@ impl JavaGenerator {
                 base
             };
         }
-        if name == "file" {
+        if name == ty::FILE {
             return match &self.file_type {
                 Ok(code) => self.use_type_to_java(
                     &OwnedType::Literal(OwnedLiteral::String(code.clone())),
@@ -2177,57 +2202,68 @@ impl JavaGenerator {
 /// types outside `java.lang`. `None` means Java has no native mapping.
 fn native_type_to_java(name: &str, imports: &mut BTreeSet<String>) -> Option<String> {
     Some(match name {
-        "string" | "char" | "email" | "url" | "hostname" | "ip" | "ipv4" | "ipv6" | "semver"
-        | "strong_password" | "json" | "xml" | "yaml" | "toml" | "csv" | "tsv" => {
-            "String".to_string()
-        }
-        "bool" => "Boolean".to_string(),
-        "i4" | "i8" | "u4" => "Byte".to_string(),
-        "i16" | "u8" => "Short".to_string(),
-        "i32" | "u16" => "Integer".to_string(),
-        "i64" | "u32" => "Long".to_string(),
-        "u64" | "u128" | "i128" | "bigint" | "integer" => {
+        ty::STRING
+        | ty::CHAR
+        | ty::EMAIL
+        | ty::URL
+        | ty::HOSTNAME
+        | ty::IP
+        | ty::IPV4
+        | ty::IPV6
+        | ty::SEMVER
+        | ty::JSON
+        | ty::XML
+        | ty::YAML
+        | ty::TOML
+        | ty::CSV
+        | ty::TSV => "String".to_string(),
+        ty::BOOL => "Boolean".to_string(),
+        ty::I4 | ty::I8 | ty::U4 => "Byte".to_string(),
+        ty::I16 | ty::U8 => "Short".to_string(),
+        ty::I32 | ty::U16 => "Integer".to_string(),
+        ty::I64 | ty::U32 => "Long".to_string(),
+        ty::U64 | ty::U128 | ty::I128 | ty::BIGINT | ty::INTEGER => {
             imports.insert("java.math.BigInteger".to_string());
             "BigInteger".to_string()
         }
-        "f32" => "Float".to_string(),
-        "f64" | "number" => "Double".to_string(),
-        "decimal" => {
+        ty::F32 => "Float".to_string(),
+        ty::F64 | ty::NUMBER => "Double".to_string(),
+        ty::DECIMAL => {
             imports.insert("java.math.BigDecimal".to_string());
             "BigDecimal".to_string()
         }
-        "uuid" => {
+        ty::UUID => {
             imports.insert("java.util.UUID".to_string());
             "UUID".to_string()
         }
-        "date" => {
+        ty::DATE => {
             imports.insert("java.time.LocalDate".to_string());
             "LocalDate".to_string()
         }
-        "datetime" => {
+        ty::DATETIME => {
             imports.insert("java.time.OffsetDateTime".to_string());
             "OffsetDateTime".to_string()
         }
-        "duration" => {
+        ty::DURATION => {
             imports.insert("java.time.Duration".to_string());
             "Duration".to_string()
         }
-        "regex" => {
+        ty::REGEX => {
             imports.insert("java.util.regex.Pattern".to_string());
             "Pattern".to_string()
         }
-        "binary" => "byte[]".to_string(),
-        "array" => {
+        ty::BINARY => "byte[]".to_string(),
+        ty::ARRAY => {
             imports.insert("java.util.List".to_string());
             "List<Object>".to_string()
         }
-        "Dict" => {
+        ty::DICT => {
             imports.insert("java.util.Map".to_string());
             "Map<String, Object>".to_string()
         }
-        "NEVER" => "Void".to_string(),
-        "any" | "null" => "Object".to_string(),
-        "java::JsonElement" => {
+        ty::NEVER => "Void".to_string(),
+        ty::ANY | ty::NULL => "Object".to_string(),
+        qualified::JSON_ELEMENT => {
             imports.insert("com.google.gson.JsonElement".to_string());
             "JsonElement".to_string()
         }
@@ -2236,7 +2272,7 @@ fn native_type_to_java(name: &str, imports: &mut BTreeSet<String>) -> Option<Str
 }
 
 fn has_native_java_mapping(name: &str) -> bool {
-    matches!(name, "file" | "form" | "tagged")
+    matches!(name, ty::FILE | ty::FORM | ty::TAGGED)
         || native_type_to_java(name, &mut BTreeSet::new()).is_some()
 }
 
@@ -2259,7 +2295,7 @@ fn lombok_decorator(
     args: &[Expr],
     source: &str,
 ) -> Result<Option<String>, XenoDiagnostic> {
-    let Some(name) = ident.text(source).strip_prefix("java::") else {
+    let Some(name) = ident.text(source).strip_prefix(NAMESPACE_PREFIX) else {
         return Ok(None);
     };
     let Some(spec) = LOMBOK_ANNOTATIONS
@@ -2295,7 +2331,10 @@ fn lombok_decorator(
         rendered.ok_or_else(|| {
             error(
                 location,
-                format!("@java::{name} element '{key}' expects {}.", expected(kind)),
+                format!(
+                    "@{NAMESPACE_PREFIX}{name} element '{key}' expects {}.",
+                    expected(kind)
+                ),
             )
         })
     };
@@ -2310,7 +2349,7 @@ fn lombok_decorator(
                     return Err(error(
                         *key,
                         format!(
-                            "@java::{name} has no element '{key_text}'. Expected one of: {}.",
+                            "@{NAMESPACE_PREFIX}{name} has no element '{key_text}'. Expected one of: {}.",
                             spec.options
                                 .iter()
                                 .map(|(option, _)| *option)
@@ -2328,12 +2367,12 @@ fn lombok_decorator(
             vec![("value".to_string(), value_of("value", kind, value)?)]
         }
         _ if spec.options.is_empty() => {
-            return Err(error(*ident, format!("@java::{name} takes no arguments.")))
+            return Err(error(*ident, format!("@{NAMESPACE_PREFIX}{name} takes no arguments.")))
         }
         _ => {
             return Err(error(
                 *ident,
-                format!("@java::{name} expects its Lombok elements as {{ element: value, ... }}."),
+                format!("@{NAMESPACE_PREFIX}{name} expects its Lombok elements as {{ element: value, ... }}."),
             ))
         }
     };
@@ -2440,7 +2479,7 @@ fn java_default_literal(literal: &OwnedLiteral, java_type: &str) -> String {
 }
 
 fn is_null(value: &OwnedType) -> bool {
-    matches!(value, OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
+    matches!(value, OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty())
 }
 
 /// The source range from an annotation's name to its closing parenthesis.
@@ -2469,7 +2508,7 @@ fn annotation_range(annotation: &Annotation, source: &str) -> TokenData {
 }
 
 fn has_builder(class_annotations: &[String]) -> bool {
-    has_decorator(class_annotations, "Builder")
+    has_decorator(class_annotations, lombok::BUILDER)
 }
 
 fn has_decorator(class_annotations: &[String], name: &str) -> bool {

@@ -37,6 +37,7 @@ use xenomorph_common::semantic::{
     collect_source_type_occurrences,
     collect_static_type_references,
     collect_type_references,
+    type_names as ty,
     OwnedAnnotation,
     OwnedConstraint,
     OwnedSemanticType,
@@ -864,21 +865,21 @@ impl Backend {
                     })
         };
         let mut items = Vec::new();
-        if accepts("integer") || accepts("number") {
+        if accepts(ty::INTEGER) || accepts(ty::NUMBER) {
             items.push(create_completion_item(
                 "0",
                 Some("Integer literal"),
                 CompletionItemKind::VALUE,
             ));
         }
-        if accepts("number") {
+        if accepts(ty::NUMBER) {
             items.push(create_completion_item(
                 "0.0",
                 Some("Number literal"),
                 CompletionItemKind::VALUE,
             ));
         }
-        if accepts("string") {
+        if accepts(ty::STRING) {
             let mut item = create_completion_item(
                 "string literal",
                 Some("String literal"),
@@ -888,7 +889,7 @@ impl Backend {
             item.insert_text_format = Some(InsertTextFormat::SNIPPET);
             items.push(item);
         }
-        if accepts("bool") {
+        if accepts(ty::BOOL) {
             items.push(create_completion_item(
                 "true",
                 Some("Boolean literal"),
@@ -931,7 +932,7 @@ impl Backend {
             self.registry
                 .metadata
                 .traits
-                .get("Literal")
+                .get(ty::LITERAL)
                 .map(|literal| self.literal_completions(literal))
                 .unwrap_or_default()
         };

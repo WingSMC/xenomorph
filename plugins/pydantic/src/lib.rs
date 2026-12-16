@@ -17,6 +17,7 @@ use std::collections::{
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
+use xenomorph_common::plugin_names;
 
 use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
@@ -40,9 +41,12 @@ use xenomorph_common::plugins::{
     XenoPlugin,
 };
 use xenomorph_common::semantic::{
+    annotation_names as ann,
+    is_type_utility,
     required_file_type_diagnostic,
     required_form_type_diagnostic,
     simple_to_owned_type,
+    type_names as ty,
     type_to_owned_type,
     unsupported_target_type_diagnostic,
     use_type_override,
@@ -78,9 +82,28 @@ use xenomorph_common::{
 
 // ── Plugin registration ─────────────────────────────────────────────
 
-static NAME: &str = "pydantic";
-static NAMESPACE: &str = "pydantic";
-static CUSTOM_IDENTIFIER: &str = "pydantic";
+plugin_names! {
+    "pydantic",
+    EXTRA => "extra",
+    FROZEN => "frozen",
+    STRICT => "strict",
+    POPULATE_BY_NAME => "populate_by_name",
+    VALIDATE_ASSIGNMENT => "validate_assignment",
+    USE_ENUM_VALUES => "use_enum_values",
+    STR_STRIP_WHITESPACE => "str_strip_whitespace",
+    ALIAS_GENERATOR => "alias_generator",
+    ALIAS => "alias",
+    TITLE => "title",
+    CONFIG => "config",
+    DISCRIMINATOR => "discriminator",
+    AFTER_VALIDATOR => "after_validator",
+    BEFORE_VALIDATOR => "before_validator",
+    PLAIN_VALIDATOR => "plain_validator",
+    WRAP_VALIDATOR => "wrap_validator",
+}
+
+const NAME: &str = NAMESPACE;
+const CUSTOM_IDENTIFIER: &str = NAMESPACE;
 
 static PLUGIN: XenoPlugin = XenoPlugin {
     name: NAME,
@@ -115,7 +138,7 @@ static FUNCTION_PARAM: XenoParam = XenoParam {
 };
 
 macro_rules! annotation {
-    ($ident:ident, $name:literal, $kind:ident, [$($param:ident),*], $doc:literal) => {
+    ($ident:ident, $name:path, $kind:ident, [$($param:ident),*], $doc:literal) => {
         static $ident: XenoAnnotation = XenoAnnotation {
             name: $name,
             documentation: Some($doc),
@@ -128,75 +151,75 @@ macro_rules! annotation {
 
 annotation!(
     EXTRA,
-    "extra",
+    local::EXTRA,
     Meta,
     [MODEL_TARGET_PARAM, STRING_VALUE_PARAM],
     "Sets the model's `extra` behaviour: `\"allow\"`, `\"ignore\"`, or `\"forbid\"`."
 );
 annotation!(
     FROZEN,
-    "frozen",
+    local::FROZEN,
     Meta,
     [MODEL_TARGET_PARAM],
     "Makes generated model instances immutable and hashable (`frozen=True`)."
 );
 annotation!(
     STRICT,
-    "strict",
+    local::STRICT,
     Validation,
     [ANY_TARGET_PARAM],
     "Disables Pydantic's lax type coercion for the model or type alias (`strict=True`)."
 );
-annotation!(POPULATE_BY_NAME, "populate_by_name", Meta, [MODEL_TARGET_PARAM],
+annotation!(POPULATE_BY_NAME, local::POPULATE_BY_NAME, Meta, [MODEL_TARGET_PARAM],
     "Accepts Python attribute names in addition to aliases when validating (`populate_by_name=True`).");
 annotation!(
     VALIDATE_ASSIGNMENT,
-    "validate_assignment",
+    local::VALIDATE_ASSIGNMENT,
     Meta,
     [MODEL_TARGET_PARAM],
     "Re-validates fields when they are assigned after construction (`validate_assignment=True`)."
 );
 annotation!(
     USE_ENUM_VALUES,
-    "use_enum_values",
+    local::USE_ENUM_VALUES,
     Meta,
     [MODEL_TARGET_PARAM],
     "Stores enum members as their raw values (`use_enum_values=True`)."
 );
 annotation!(
     STR_STRIP_WHITESPACE,
-    "str_strip_whitespace",
+    local::STR_STRIP_WHITESPACE,
     Meta,
     [MODEL_TARGET_PARAM],
     "Strips leading and trailing whitespace from string fields (`str_strip_whitespace=True`)."
 );
-annotation!(ALIAS_GENERATOR, "alias_generator", Meta, [MODEL_TARGET_PARAM, STRING_VALUE_PARAM],
+annotation!(ALIAS_GENERATOR, local::ALIAS_GENERATOR, Meta, [MODEL_TARGET_PARAM, STRING_VALUE_PARAM],
     "Generates field aliases with Pydantic's `to_camel`, `to_pascal`, or `to_snake`: `\"camel\"`, `\"pascal\"`, or `\"snake\"`.");
-annotation!(ALIAS, "alias", Meta, [ANY_TARGET_PARAM, STRING_VALUE_PARAM],
+annotation!(ALIAS, local::ALIAS, Meta, [ANY_TARGET_PARAM, STRING_VALUE_PARAM],
     "Adds an alternative input name to fields of this type. Both names are serialized; valid Python aliases are also readable properties.");
 annotation!(
     TITLE,
-    "title",
+    local::TITLE,
     Meta,
     [ANY_TARGET_PARAM, STRING_VALUE_PARAM],
     "Sets the JSON Schema title of the model or type alias."
 );
-annotation!(CONFIG, "config", Meta, [MODEL_TARGET_PARAM, CONFIG_KEY_PARAM, LITERAL_VALUE_PARAM],
+annotation!(CONFIG, local::CONFIG, Meta, [MODEL_TARGET_PARAM, CONFIG_KEY_PARAM, LITERAL_VALUE_PARAM],
     "Sets an arbitrary `ConfigDict` entry, for example `@pydantic::config(\"regex_engine\", \"python-re\")`.");
 annotation!(
     DISCRIMINATOR,
-    "discriminator",
+    local::DISCRIMINATOR,
     Validation,
     [ANY_TARGET_PARAM, STRING_VALUE_PARAM],
     "Validates a union of models as a tagged union keyed by the named field."
 );
-annotation!(AFTER_VALIDATOR, "after_validator", Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
+annotation!(AFTER_VALIDATOR, local::AFTER_VALIDATOR, Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
     "Runs a Python function after Pydantic's validation. Takes a dotted import path such as `\"app.checks.normalize\"`.");
-annotation!(BEFORE_VALIDATOR, "before_validator", Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
+annotation!(BEFORE_VALIDATOR, local::BEFORE_VALIDATOR, Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
     "Runs a Python function on the raw input before Pydantic's validation. Takes a dotted import path.");
-annotation!(PLAIN_VALIDATOR, "plain_validator", Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
+annotation!(PLAIN_VALIDATOR, local::PLAIN_VALIDATOR, Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
     "Replaces Pydantic's validation of a type alias with a Python function. Takes a dotted import path.");
-annotation!(WRAP_VALIDATOR, "wrap_validator", Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
+annotation!(WRAP_VALIDATOR, local::WRAP_VALIDATOR, Validation, [ANY_TARGET_PARAM, FUNCTION_PARAM],
     "Wraps Pydantic's validation with a Python function receiving `(value, handler)`. Takes a dotted import path.");
 
 static ANNOTATIONS: &[&XenoAnnotation] = &[
@@ -547,7 +570,7 @@ fn validate_annotation(
     errors: &mut Vec<XenoDiagnostic>,
 ) {
     let name = annotation_name(annotation, source);
-    let Some(local) = name.strip_prefix("pydantic::") else {
+    let Some(local) = name.strip_prefix(NAMESPACE_PREFIX) else {
         return;
     };
     let mut error = |index: usize, message: String| {
@@ -558,14 +581,14 @@ fn validate_annotation(
         ));
     };
     match local {
-        "extra" => {
+        local::EXTRA => {
             if let Some((value, _)) = string_param(annotation, 0) {
                 if !EXTRA_VALUES.contains(&value) {
                     error(0, format!("@{name} expects \"allow\", \"ignore\", or \"forbid\", not \"{value}\"."));
                 }
             }
         }
-        "alias_generator" => {
+        local::ALIAS_GENERATOR => {
             if let Some((value, _)) = string_param(annotation, 0) {
                 if !ALIAS_GENERATORS.iter().any(|(key, _)| *key == value) {
                     error(
@@ -577,7 +600,7 @@ fn validate_annotation(
                 }
             }
         }
-        "config" => {
+        local::CONFIG => {
             if let Some((key, _)) = string_param(annotation, 0) {
                 if !is_python_identifier(key) {
                     error(
@@ -587,7 +610,7 @@ fn validate_annotation(
                 }
             }
         }
-        "discriminator" => {
+        local::DISCRIMINATOR => {
             if let Some((value, _)) = string_param(annotation, 0) {
                 if value.is_empty() {
                     error(0, format!("@{name} requires a field name."));
@@ -600,7 +623,10 @@ fn validate_annotation(
                 );
             }
         }
-        "after_validator" | "before_validator" | "plain_validator" | "wrap_validator" => {
+        local::AFTER_VALIDATOR
+        | local::BEFORE_VALIDATOR
+        | local::PLAIN_VALIDATOR
+        | local::WRAP_VALIDATOR => {
             if let Some((path, _)) = string_param(annotation, 0) {
                 if split_function_path(path).is_none() {
                     error(0, format!(
@@ -608,8 +634,15 @@ fn validate_annotation(
                     ));
                 }
             }
-            if local == "plain_validator" && matches!(target, Type::Struct(_)) {
-                error(0, format!("@{name} cannot replace model validation; use @pydantic::before_validator or @pydantic::wrap_validator."));
+            if local == local::PLAIN_VALIDATOR && matches!(target, Type::Struct(_)) {
+                error(
+                    0,
+                    format!(
+                        "@{name} cannot replace model validation; use @{} or @{}.",
+                        qualified::BEFORE_VALIDATOR,
+                        qualified::WRAP_VALIDATOR
+                    ),
+                );
             }
         }
         _ => {}
@@ -751,7 +784,7 @@ fn python_value(value: &OwnedType) -> Option<String> {
         OwnedType::Literal(OwnedLiteral::Integer { value, .. }) => value.to_string(),
         OwnedType::Literal(OwnedLiteral::Float { value, .. }) => value.to_string(),
         OwnedType::Literal(OwnedLiteral::Boolean(value)) => python_bool(*value).to_string(),
-        OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty() => {
+        OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty() => {
             "None".into()
         }
         OwnedType::Tuple(items) => {
@@ -901,8 +934,6 @@ fn dedent_block(content: &str) -> String {
 
 const HOSTNAME_PATTERN: &str = r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$";
 const SEMVER_PATTERN: &str = r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$";
-const STRUCT_UTILITIES: &[&str] = &["Pick", "Omit", "Partial", "Complete"];
-const TYPE_UTILITIES: &[&str] = &["Keyof", "Required", "Pick", "Omit", "Partial", "Complete"];
 
 struct Builtin {
     /// Python expression, or `None` for the `None` type.
@@ -918,15 +949,15 @@ fn builtin(name: &str) -> Option<Builtin> {
         constraints: vec![],
     };
     Some(match name {
-        "string" | "strong_password" | "xml" | "yaml" | "json" | "toml" | "csv" | "tsv" => {
+        ty::STRING | ty::XML | ty::YAML | ty::JSON | ty::TOML | ty::CSV | ty::TSV => {
             simple("str", None)
         }
-        "char" => Builtin {
+        ty::CHAR => Builtin {
             base: "str",
             import: None,
             constraints: vec![("min_length", "1".into()), ("max_length", "1".into())],
         },
-        "hostname" => Builtin {
+        ty::HOSTNAME => Builtin {
             base: "str",
             import: None,
             constraints: vec![
@@ -934,44 +965,36 @@ fn builtin(name: &str) -> Option<Builtin> {
                 ("pattern", python_string(HOSTNAME_PATTERN)),
             ],
         },
-        "semver" => Builtin {
+        ty::SEMVER => Builtin {
             base: "str",
             import: None,
             constraints: vec![("pattern", python_string(SEMVER_PATTERN))],
         },
-        "bool" => simple("bool", None),
-        "number" | "f32" | "f64" => simple("float", None),
-        "integer" | "bigint" => simple("int", None),
-        "decimal" => simple("Decimal", Some(("decimal", "Decimal"))),
-        "uuid" => simple("UUID", Some(("uuid", "UUID"))),
-        "email" => simple("EmailStr", Some(("pydantic", "EmailStr"))),
-        "url" => simple("AnyUrl", Some(("pydantic", "AnyUrl"))),
-        "ip" => simple("IPvAnyAddress", Some(("pydantic", "IPvAnyAddress"))),
-        "ipv4" => simple("IPv4Address", Some(("ipaddress", "IPv4Address"))),
-        "ipv6" => simple("IPv6Address", Some(("ipaddress", "IPv6Address"))),
-        "date" => simple("date", Some(("datetime", "date"))),
-        "datetime" => simple("datetime", Some(("datetime", "datetime"))),
-        "duration" => simple("timedelta", Some(("datetime", "timedelta"))),
-        "binary" => simple("Base64Bytes", Some(("pydantic", "Base64Bytes"))),
-        "file" => simple("file", None),
-        "regex" => simple("Pattern", Some(("re", "Pattern"))),
-        "any" => simple("Any", Some(("typing", "Any"))),
-        "null" => simple("None", None),
-        "NEVER" => simple("Never", Some(("typing", "Never"))),
+        ty::BOOL => simple("bool", None),
+        ty::NUMBER | ty::F32 | ty::F64 => simple("float", None),
+        ty::INTEGER | ty::BIGINT => simple("int", None),
+        ty::DECIMAL => simple("Decimal", Some(("decimal", "Decimal"))),
+        ty::UUID => simple("UUID", Some(("uuid", "UUID"))),
+        ty::EMAIL => simple("EmailStr", Some(("pydantic", "EmailStr"))),
+        ty::URL => simple("AnyUrl", Some(("pydantic", "AnyUrl"))),
+        ty::IP => simple("IPvAnyAddress", Some(("pydantic", "IPvAnyAddress"))),
+        ty::IPV4 => simple("IPv4Address", Some(("ipaddress", "IPv4Address"))),
+        ty::IPV6 => simple("IPv6Address", Some(("ipaddress", "IPv6Address"))),
+        ty::DATE => simple("date", Some(("datetime", "date"))),
+        ty::DATETIME => simple("datetime", Some(("datetime", "datetime"))),
+        ty::DURATION => simple("timedelta", Some(("datetime", "timedelta"))),
+        ty::BINARY => simple("Base64Bytes", Some(("pydantic", "Base64Bytes"))),
+        ty::FILE => simple(ty::FILE, None),
+        ty::REGEX => simple("Pattern", Some(("re", "Pattern"))),
+        ty::ANY => simple("Any", Some(("typing", "Any"))),
+        ty::NULL => simple("None", None),
+        ty::NEVER => simple("Never", Some(("typing", "Never"))),
         _ => return sized_integer(name),
     })
 }
 
 fn sized_integer(name: &str) -> Option<Builtin> {
-    let signed = match name.as_bytes().first() {
-        Some(b'i') => true,
-        Some(b'u') => false,
-        _ => return None,
-    };
-    let bits: u32 = name.get(1..)?.parse().ok()?;
-    if !matches!(bits, 4 | 8 | 16 | 32 | 64 | 128) {
-        return None;
-    }
+    let (signed, bits) = ty::integer_layout(name)?;
     let (minimum, maximum) = match signed {
         true => {
             let half = BigInt::from(1_u8) << (bits - 1);
@@ -987,7 +1010,7 @@ fn sized_integer(name: &str) -> Option<Builtin> {
 }
 
 fn has_native_python_mapping(name: &str) -> bool {
-    matches!(name, "Dict" | "form" | "tagged") || builtin(name).is_some()
+    matches!(name, ty::DICT | ty::FORM | ty::TAGGED) || builtin(name).is_some()
 }
 
 // ── Generated code fragments ────────────────────────────────────────
@@ -1301,7 +1324,7 @@ impl PydanticGenerator {
             Type::Enum(variants) => self.enumeration(name, params, docs, variants, annotations),
             Type::Intersection(_) => self.struct_shaped(name, params, docs, ty, annotations),
             Type::Simple(SimpleType::Identifier(identifier, Some(_)))
-                if STRUCT_UTILITIES.contains(&identifier.text(&self.source)) =>
+                if ty::STRUCT_UTILITIES.contains(&identifier.text(&self.source)) =>
             {
                 self.struct_shaped(name, params, docs, ty, annotations)
             }
@@ -1335,7 +1358,7 @@ impl PydanticGenerator {
         let owned = type_to_owned_type(ty, &self.source);
         let bases = match (ty, &owned) {
             (Type::Simple(SimpleType::Identifier(identifier, Some(_))), _)
-                if !STRUCT_UTILITIES.contains(&identifier.text(&self.source)) =>
+                if !ty::STRUCT_UTILITIES.contains(&identifier.text(&self.source)) =>
             {
                 vec![owned.clone()]
             }
@@ -1400,7 +1423,7 @@ impl PydanticGenerator {
             | OwnedType::Qualified {
                 name, arguments, ..
             }) if !arguments.is_empty() => {
-                STRUCT_UTILITIES.contains(&name.as_str())
+                ty::STRUCT_UTILITIES.contains(&name.as_str())
                     || (definition.generic_params.is_empty()
                         && self
                             .definition(target, definition.module_path.as_deref())
@@ -1438,7 +1461,7 @@ impl PydanticGenerator {
                 | OwnedType::Qualified {
                     name, arguments, ..
                 }),
-            ) if !arguments.is_empty() && !STRUCT_UTILITIES.contains(&name.as_str()) => {
+            ) if !arguments.is_empty() && !ty::STRUCT_UTILITIES.contains(&name.as_str()) => {
                 vec![parent]
             }
             _ => vec![],
@@ -1542,19 +1565,19 @@ impl PydanticGenerator {
             let annotation_name = annotation_name(annotation, &self.source);
             let flag = |config: &mut FieldArgs, key: &str| config.set(key, "True".into());
             match annotation_name {
-                "deprecated" => deprecated = Some(deprecation_message(annotation)),
-                "pydantic::extra" => {
+                ann::DEPRECATED => deprecated = Some(deprecation_message(annotation)),
+                qualified::EXTRA => {
                     if let Some((value, _)) = string_param(annotation, 0) {
                         config.set("extra", python_string(value));
                     }
                 }
-                "pydantic::frozen" => flag(&mut config, "frozen"),
-                "pydantic::strict" => flag(&mut config, "strict"),
-                "pydantic::populate_by_name" => flag(&mut config, "populate_by_name"),
-                "pydantic::validate_assignment" => flag(&mut config, "validate_assignment"),
-                "pydantic::use_enum_values" => flag(&mut config, "use_enum_values"),
-                "pydantic::str_strip_whitespace" => flag(&mut config, "str_strip_whitespace"),
-                "pydantic::alias_generator" => {
+                qualified::FROZEN => flag(&mut config, "frozen"),
+                qualified::STRICT => flag(&mut config, "strict"),
+                qualified::POPULATE_BY_NAME => flag(&mut config, "populate_by_name"),
+                qualified::VALIDATE_ASSIGNMENT => flag(&mut config, "validate_assignment"),
+                qualified::USE_ENUM_VALUES => flag(&mut config, "use_enum_values"),
+                qualified::STR_STRIP_WHITESPACE => flag(&mut config, "str_strip_whitespace"),
+                qualified::ALIAS_GENERATOR => {
                     let generator = string_param(annotation, 0).and_then(|(value, _)| {
                         ALIAS_GENERATORS.iter().find(|(key, _)| *key == value)
                     });
@@ -1563,12 +1586,12 @@ impl PydanticGenerator {
                         config.set("alias_generator", function);
                     }
                 }
-                "pydantic::title" => {
+                qualified::TITLE => {
                     if let Some((value, _)) = string_param(annotation, 0) {
                         config.set("title", python_string(value));
                     }
                 }
-                "pydantic::config" => {
+                qualified::CONFIG => {
                     if let (Some((key, _)), Some(value)) =
                         (string_param(annotation, 0), literal_param(annotation, 1))
                     {
@@ -1577,21 +1600,23 @@ impl PydanticGenerator {
                         }
                     }
                 }
-                "pydantic::after_validator"
-                | "pydantic::before_validator"
-                | "pydantic::wrap_validator" => {
+                qualified::AFTER_VALIDATOR
+                | qualified::BEFORE_VALIDATOR
+                | qualified::WRAP_VALIDATOR => {
                     if let Some(function) = self.validator_function(annotation) {
-                        let mode = annotation_name
-                            .trim_start_matches("pydantic::")
-                            .trim_end_matches("_validator");
+                        let mode = match annotation_name {
+                            qualified::AFTER_VALIDATOR => "after",
+                            qualified::BEFORE_VALIDATOR => "before",
+                            _ => "wrap",
+                        };
                         validators.push((mode, function));
                     }
                 }
-                "pydantic::plain_validator" => self.report(
+                qualified::PLAIN_VALIDATOR => self.report(
                     XenoDiagSeverity::Err,
                     format!("@{annotation_name} cannot replace validation of model '{name}'."),
                 ),
-                "if" | "elseif" | "else" => self.report_conditional(annotation_name),
+                ann::IF | ann::ELSEIF | ann::ELSE => self.report_conditional(annotation_name),
                 _ => {}
             }
         }
@@ -1799,7 +1824,7 @@ impl PydanticGenerator {
 
     fn field_alias(&self, ty: &OwnedType) -> Option<&str> {
         match self
-            .type_annotation(ty, "pydantic::alias")?
+            .type_annotation(ty, qualified::ALIAS)?
             .type_argument(0)?
         {
             OwnedType::Literal(OwnedLiteral::String(alias)) => Some(alias),
@@ -1809,17 +1834,17 @@ impl PydanticGenerator {
 
     fn default_annotation(&self, ty: &OwnedType) -> Option<&DeclarationAnnotation> {
         self.type_hierarchy
-            .type_annotation_any(ty, &["default", "defaultIfMissing"])
+            .type_annotation_any(ty, &[ann::DEFAULT, ann::DEFAULT_IF_MISSING])
     }
 
     /// Only `@default` removes nullability; `@defaultIfMissing` preserves it.
     fn has_non_null_default(&self, ty: &OwnedType) -> bool {
         self.default_annotation(ty)
-            .filter(|annotation| annotation.name == "default")
+            .filter(|annotation| annotation.name == ann::DEFAULT)
             .and_then(|annotation| annotation.type_argument(0))
             .is_some_and(|value| {
                 !matches!(value,
-                OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
+                OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty())
             })
     }
 
@@ -1868,7 +1893,9 @@ impl PydanticGenerator {
         let is_model = match body {
             OwnedType::Struct(_) => true,
             OwnedType::Intersection(_) => true,
-            OwnedType::Named { name, arguments } if STRUCT_UTILITIES.contains(&name.as_str()) => {
+            OwnedType::Named { name, arguments }
+                if ty::STRUCT_UTILITIES.contains(&name.as_str()) =>
+            {
                 !arguments.is_empty()
             }
             OwnedType::Named { .. } | OwnedType::Qualified { .. } => {
@@ -1898,7 +1925,9 @@ impl PydanticGenerator {
         match ty {
             OwnedType::Optional(_) => true,
             OwnedType::Sum(items) => items.iter().any(|item| self.is_optional(item, depth + 1)),
-            OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty() => true,
+            OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty() => {
+                true
+            }
             OwnedType::Named { name, arguments }
             | OwnedType::Qualified {
                 name, arguments, ..
@@ -1958,60 +1987,60 @@ impl PydanticGenerator {
             let name = annotation_name(annotation, &self.source);
             let number = || number_param(annotation, 0);
             match name {
-                "default" | "defaultIfMissing" => {
+                ann::DEFAULT | ann::DEFAULT_IF_MISSING => {
                     if let Some((key, value)) = self.default_value(&OwnedType::named(alias_name), 0)
                     {
                         args.set(key, value);
                     }
                 }
-                "min" => number()
+                ann::MIN => number()
                     .into_iter()
                     .for_each(|value| args.tighten("ge", value, true)),
-                "max" => number()
+                ann::MAX => number()
                     .into_iter()
                     .for_each(|value| args.tighten("le", value, false)),
-                "gt" => number().into_iter().for_each(|value| args.set("gt", value)),
-                "lt" => number().into_iter().for_each(|value| args.set("lt", value)),
-                "multipleof" => number()
+                ann::GT => number().into_iter().for_each(|value| args.set("gt", value)),
+                ann::LT => number().into_iter().for_each(|value| args.set("lt", value)),
+                ann::MULTIPLEOF => number()
                     .into_iter()
                     .for_each(|value| args.set("multiple_of", value)),
-                "len" => number().into_iter().for_each(|value| {
+                ann::LEN => number().into_iter().for_each(|value| {
                     args.set("min_length", value.clone());
                     args.set("max_length", value);
                 }),
-                "minlen" => number()
+                ann::MINLEN => number()
                     .into_iter()
                     .for_each(|value| args.tighten("min_length", value, true)),
-                "maxlen" => number()
+                ann::MAXLEN => number()
                     .into_iter()
                     .for_each(|value| args.tighten("max_length", value, false)),
-                "match" => {
+                ann::MATCH => {
                     if let Some(Expr::Regex(token)) = annotation.params.first() {
                         args.set("pattern", python_regex(token.text(&self.source)));
                     }
                 }
-                "deprecated" => deprecated = Some(deprecation_message(annotation)),
-                "if" | "elseif" | "else" => self.report_conditional(name),
-                "pydantic::strict" => args.set("strict", "True".into()),
-                "pydantic::title" => {
+                ann::DEPRECATED => deprecated = Some(deprecation_message(annotation)),
+                ann::IF | ann::ELSEIF | ann::ELSE => self.report_conditional(name),
+                qualified::STRICT => args.set("strict", "True".into()),
+                qualified::TITLE => {
                     if let Some((value, _)) = string_param(annotation, 0) {
                         args.set("title", python_string(value));
                     }
                 }
-                "pydantic::discriminator" => {
+                qualified::DISCRIMINATOR => {
                     if let Some((value, _)) = string_param(annotation, 0) {
                         args.set("discriminator", python_string(value));
                     }
                 }
-                "pydantic::after_validator"
-                | "pydantic::before_validator"
-                | "pydantic::plain_validator"
-                | "pydantic::wrap_validator" => {
+                qualified::AFTER_VALIDATOR
+                | qualified::BEFORE_VALIDATOR
+                | qualified::PLAIN_VALIDATOR
+                | qualified::WRAP_VALIDATOR => {
                     if let Some(function) = self.validator_function(annotation) {
                         let class = match name {
-                            "pydantic::after_validator" => "AfterValidator",
-                            "pydantic::before_validator" => "BeforeValidator",
-                            "pydantic::plain_validator" => "PlainValidator",
+                            qualified::AFTER_VALIDATOR => "AfterValidator",
+                            qualified::BEFORE_VALIDATOR => "BeforeValidator",
+                            qualified::PLAIN_VALIDATOR => "PlainValidator",
                             _ => "WrapValidator",
                         };
                         let class = self.symbol("pydantic", class);
@@ -2219,7 +2248,7 @@ impl PydanticGenerator {
         };
         let mut output = String::new();
         for annotation in annotations {
-            if annotation_name(annotation, &self.source) == "deprecated" {
+            if annotation_name(annotation, &self.source) == ann::DEPRECATED {
                 output.push_str(&python_comment(
                     &format!("Deprecated: {}", deprecation_message(annotation)),
                     "",
@@ -2254,7 +2283,7 @@ impl PydanticGenerator {
     // ── Type expressions ──
 
     fn builtin_base(&self, builtin: &Builtin) -> String {
-        if builtin.base == "file" {
+        if builtin.base == ty::FILE {
             return match &self.file_type {
                 Ok((module, name)) => self.symbol(module, name),
                 // The value-type diagnostic prevents this fragment from being written.
@@ -2277,7 +2306,7 @@ impl PydanticGenerator {
                 module_path: None,
                 name,
                 arguments,
-            } if matches!(name.as_str(), "file" | "form" | "tagged") => {
+            } if matches!(name.as_str(), ty::FILE | ty::FORM | ty::TAGGED) => {
                 self.render_named(ty, name, arguments)
             }
             OwnedType::Qualified {
@@ -2343,7 +2372,7 @@ impl PydanticGenerator {
     }
 
     fn render_named(&self, ty: &OwnedType, name: &str, arguments: &[OwnedType]) -> String {
-        if let ("form", [payload]) = (name, arguments) {
+        if let (ty::FORM, [payload]) = (name, arguments) {
             let Ok((module, symbol)) = &self.form_type else {
                 return String::new();
             };
@@ -2355,7 +2384,7 @@ impl PydanticGenerator {
                 format!("{}[{base}, {payload}]", self.symbol("typing", "Annotated"))
             };
         }
-        if let ("tagged", [base, tag]) = (name, arguments) {
+        if let (ty::TAGGED, [base, tag]) = (name, arguments) {
             return format!(
                 "{}[{}, {}]",
                 self.symbol("typing", "Annotated"),
@@ -2363,10 +2392,10 @@ impl PydanticGenerator {
                 self.render(tag)
             );
         }
-        if let ("Dict", [key, value]) = (name, arguments) {
+        if let (ty::DICT, [key, value]) = (name, arguments) {
             return format!("dict[{}, {}]", self.render(key), self.render(value));
         }
-        if TYPE_UTILITIES.contains(&name) && !arguments.is_empty() {
+        if is_type_utility(name) && !arguments.is_empty() {
             let resolved = self.type_hierarchy.resolve_for_target(ty);
             if resolved != *ty {
                 return self.render(&resolved);
@@ -2438,7 +2467,9 @@ impl PydanticGenerator {
                         OwnedLiteral::Float { .. } => unreachable!("handled above"),
                     });
                 }
-                OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty() => {
+                OwnedType::Named { name, arguments }
+                    if name == ty::NULL && arguments.is_empty() =>
+                {
                     nullable = true;
                 }
                 item => {
@@ -2517,10 +2548,9 @@ impl<'src> AnalyzerListener<'src> for PydanticGenerator {
             if let Declaration::Type { name, ty, .. } = declaration {
                 self.imports.borrow_mut().reserve(name.text(&self.source));
                 let is_alias = !matches!(ty.0, Type::Struct(_));
-                let deprecated = ty
-                    .1
-                    .iter()
-                    .find(|annotation| annotation_name(annotation, &self.source) == "deprecated");
+                let deprecated = ty.1.iter().find(|annotation| {
+                    annotation_name(annotation, &self.source) == ann::DEPRECATED
+                });
                 if let (true, Some(annotation)) = (is_alias, deprecated) {
                     self.deprecated_aliases.insert(
                         name.text(&self.source).to_string(),

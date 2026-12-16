@@ -1,3 +1,4 @@
+use crate::semantic::type_names as ty;
 use bigdecimal::BigDecimal;
 use num_bigint::BigInt;
 use std::str::FromStr;
@@ -539,13 +540,13 @@ impl<'src> LiteralMethods<'src> for Literal {
                     let (precision, scale) = decimal_shape(d.text(source));
                     let inferred_size = infer_float_size(&value);
                     let size = match cast.map(|target| target.text(source)) {
-                        None | Some("number") => inferred_size,
-                        Some("f32") => FloatSize::F32,
-                        Some("f64") => FloatSize::F64,
-                        Some("decimal") => FloatSize::Decimal,
+                        None | Some(ty::NUMBER) => inferred_size,
+                        Some(ty::F32) => FloatSize::F32,
+                        Some(ty::F64) => FloatSize::F64,
+                        Some(ty::DECIMAL) => FloatSize::Decimal,
                         Some(target) => {
                             return Err(format!(
-                                "Cannot cast floating-point literal to '{target}'. Expected f32, f64, decimal, or number."
+                                "Cannot cast floating-point literal to '{target}'. Expected {}, {}, {}, or {}.", ty::F32, ty::F64, ty::DECIMAL, ty::NUMBER
                             ));
                         }
                     };
@@ -578,15 +579,15 @@ impl<'src> LiteralMethods<'src> for Literal {
                 .and_then(|value| {
                     let inferred = infer_integer_representation(&value);
                     let representation = match cast.map(|target| target.text(source)) {
-                        None | Some("integer") => inferred,
-                        Some("bigint") => IntegerRepresentation {
+                        None | Some(ty::INTEGER) => inferred,
+                        Some(ty::BIGINT) => IntegerRepresentation {
                             signed: true,
                             size: IntegerSize::Arbitrary,
                         },
                         Some(target) => parse_fixed_integer_representation(target)
                             .ok_or_else(|| {
                                 format!(
-                                    "Cannot cast integer literal to '{target}'. Expected i4..i128, u4..u128, bigint, or integer."
+                                    "Cannot cast integer literal to '{target}'. Expected {}..{}, {}..{}, {}, or {}.", ty::I4, ty::I128, ty::U4, ty::U128, ty::BIGINT, ty::INTEGER
                                 )
                             })?,
                     };
@@ -645,14 +646,10 @@ fn infer_integer_representation(value: &BigInt) -> IntegerRepresentation {
 }
 
 pub(crate) fn parse_fixed_integer_representation(target: &str) -> Option<IntegerRepresentation> {
-    let (signed, bits) = match target.as_bytes().first() {
-        Some(b'i') => (true, target.get(1..)?.parse::<u64>().ok()?),
-        Some(b'u') => (false, target.get(1..)?.parse::<u64>().ok()?),
-        _ => return None,
-    };
-    matches!(bits, 4 | 8 | 16 | 32 | 64 | 128).then_some(IntegerRepresentation {
+    let (signed, bits) = ty::integer_layout(target)?;
+    Some(IntegerRepresentation {
         signed,
-        size: IntegerSize::Bits(bits),
+        size: IntegerSize::Bits(bits.into()),
     })
 }
 
@@ -717,8 +714,8 @@ fn infer_float_size(value: &BigDecimal) -> FloatSize {
 
 fn float_size_name(size: FloatSize) -> &'static str {
     match size {
-        FloatSize::F32 => "f32",
-        FloatSize::F64 => "f64",
-        FloatSize::Decimal => "decimal",
+        FloatSize::F32 => ty::F32,
+        FloatSize::F64 => ty::F64,
+        FloatSize::Decimal => ty::DECIMAL,
     }
 }

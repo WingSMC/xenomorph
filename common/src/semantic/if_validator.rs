@@ -2,7 +2,10 @@ use crate::parser::{
     Expr,
     XenoType,
 };
-use crate::semantic::AnalyzerListener;
+use crate::semantic::{
+    annotation_names as ann,
+    AnalyzerListener,
+};
 use crate::{
     TokenData,
     XenoDiagnostic,
@@ -60,27 +63,35 @@ impl<'src, 'context> AnalyzerListener<'src> for IfChainValidator<'context> {
     ) {
         if self.annotation_depth == 0 {
             match name.text(self.source) {
-                "if" => self.set(IfChainState::AfterIf),
-                "elseif" => match self.current() {
+                ann::IF => self.set(IfChainState::AfterIf),
+                ann::ELSEIF => match self.current() {
                     IfChainState::AfterIf => {}
                     _ => {
                         errors.push(XenoDiagnostic {
                             tags: vec![],
                             location: (*name),
-                            message: "'@elseif' must follow an '@if' or another '@elseif'."
-                                .to_string(),
+                            message: format!(
+                                "'@{0}' must follow an '@{1}' or another '@{0}'.",
+                                ann::ELSEIF,
+                                ann::IF
+                            ),
                             severity: crate::XenoDiagSeverity::Err,
                         });
                         self.set(IfChainState::None);
                     }
                 },
-                "else" => match self.current() {
+                ann::ELSE => match self.current() {
                     IfChainState::AfterIf => self.set(IfChainState::AfterElse),
                     _ => {
                         errors.push(XenoDiagnostic {
                             tags: vec![],
                             location: (*name),
-                            message: "'@else' must follow an '@if' or '@elseif'.".to_string(),
+                            message: format!(
+                                "'@{}' must follow an '@{}' or '@{}'.",
+                                ann::ELSE,
+                                ann::IF,
+                                ann::ELSEIF
+                            ),
                             severity: crate::XenoDiagSeverity::Err,
                         });
                         self.set(IfChainState::None);

@@ -6,7 +6,7 @@
     "version": "0.5.0",
     "publisher": "WingSMC",
     "scripts": {
-        "build": "vite build && vite build -c vite.webview.config.ts",
+        "build": "cargo run --quiet -p xenomorph_common --example sync_vscode_grammar && vite build && vite build -c vite.webview.config.ts",
         "test": "node --test test/*.test.cjs test/*.test.mts",
         "typecheck": "tsc -p tsconfig.json && svelte-check --tsconfig tsconfig.webview.json"
     },

@@ -4,6 +4,7 @@ use crate::parser::{
     SimpleType,
 };
 use crate::semantic::{
+    annotation_names as ann,
     simple_to_owned_type,
     AnalyzerListener,
     OwnedType,
@@ -288,7 +289,7 @@ impl<'src, 'context> AnalyzerListener<'src> for NameValidator<'context> {
         errors: &mut Vec<XenoDiagnostic>,
     ) {
         let text = name.text(self.source);
-        if text == "usetype" || text.ends_with("::usetype") {
+        if text.rsplit("::").next() == Some(ann::USETYPE) {
             self.opaque_depth += 1;
         }
         if !self.scope.has_annotation(text) {
@@ -308,7 +309,7 @@ impl<'src, 'context> AnalyzerListener<'src> for NameValidator<'context> {
         _errors: &mut Vec<XenoDiagnostic>,
     ) {
         let text = name.text(self.source);
-        if text == "usetype" || text.ends_with("::usetype") {
+        if text.rsplit("::").next() == Some(ann::USETYPE) {
             self.opaque_depth -= 1;
         }
     }

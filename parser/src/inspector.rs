@@ -19,6 +19,7 @@ use xenomorph_common::parser::{
     SimpleType,
     Type,
 };
+use xenomorph_common::semantic::type_names as ty;
 use xenomorph_common::{
     TokenData,
     XenoDiagSeverity,
@@ -476,9 +477,9 @@ fn literal_node(kind: &'static str, literal: &Literal, source: &str) -> AstNode 
         }
         Literal::Float(value) => {
             let size = match value.representation.size {
-                FloatSize::F32 => "f32",
-                FloatSize::F64 => "f64",
-                FloatSize::Decimal => "decimal",
+                FloatSize::F32 => ty::F32,
+                FloatSize::F64 => ty::F64,
+                FloatSize::Decimal => ty::DECIMAL,
             };
             let representation_source = if value.cast.is_some() {
                 "explicit"

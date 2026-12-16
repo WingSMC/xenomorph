@@ -31,9 +31,11 @@ use xenomorph_common::parser::{
 };
 use xenomorph_common::plugins::XenoPlugin;
 use xenomorph_common::semantic::{
+    annotation_names as ann,
     is_type_utility,
     literal_to_owned,
     simple_to_owned_type,
+    type_names as ty,
     unsupported_target_type_diagnostic,
     use_type_override,
     AnalyzerListener,
@@ -60,7 +62,7 @@ static NAME: &str = "json_schema";
 static VERSION: &str = env!("CARGO_PKG_VERSION");
 static PLUGIN: XenoPlugin = XenoPlugin {
     name: NAME,
-    namespace: "json_schema",
+    namespace: NAME,
     version: VERSION,
     initialize: None,
     shutdown: None,
@@ -150,7 +152,7 @@ fn configured_generator(config: &Config) -> JsonSchemaGenerator {
     generator.workdir = config.workdir.clone();
     let plugin_configs = &config.plugins.config;
 
-    if let Some(ConfigValue::Table(cfg)) = plugin_configs.get("json_schema") {
+    if let Some(ConfigValue::Table(cfg)) = plugin_configs.get(NAME) {
         if let Some(ConfigValue::String(output)) = cfg.get("output") {
             generator.output_dir = Some(PathBuf::from(output));
         }
@@ -426,10 +428,10 @@ impl JsonSchemaGenerator {
             }
         }
 
-        if let ("form", Some([value])) | ("tagged", Some([value, _])) = (name, arguments) {
+        if let (ty::FORM, Some([value])) | (ty::TAGGED, Some([value, _])) = (name, arguments) {
             return self.simple_type_to_schema(value, context);
         }
-        if let ("Dict", Some([_, value])) = (name, arguments) {
+        if let (ty::DICT, Some([_, value])) = (name, arguments) {
             return json!({
                 "type": "object",
                 "additionalProperties": self.simple_type_to_schema(value, context),
@@ -499,13 +501,13 @@ impl JsonSchemaGenerator {
             OwnedType::Named { name, arguments }
             | OwnedType::Qualified {
                 name, arguments, ..
-            } if matches!(name.as_str(), "form" | "tagged") && !arguments.is_empty() => {
+            } if matches!(name.as_str(), ty::FORM | ty::TAGGED) && !arguments.is_empty() => {
                 self.owned_type_to_schema(&arguments[0])
             }
             OwnedType::Named { name, arguments }
             | OwnedType::Qualified {
                 name, arguments, ..
-            } if name == "Dict" => match arguments.as_slice() {
+            } if name == ty::DICT => match arguments.as_slice() {
                 [_, value] => json!({
                     "type": "object",
                     "additionalProperties": self.owned_type_to_schema(value),
@@ -818,7 +820,7 @@ impl<'src> AnalyzerListener<'src> for JsonSchemaGenerator {
                 ..
             } = decl
             {
-                let schema = match use_type_override(&t.1, "json_schema", &self.source) {
+                let schema = match use_type_override(&t.1, NAME, &self.source) {
                     Some(Expr::Type(Type::Simple(SimpleType::Literal(Literal::String(
                         code,
                         token,
@@ -827,7 +829,8 @@ impl<'src> AnalyzerListener<'src> for JsonSchemaGenerator {
                             tags: vec![],
                             location: *token,
                             message: format!(
-                                "Invalid JSON Schema in @json_schema::usetype: {error}"
+                                "Invalid JSON Schema in @{NAME}::{}: {error}",
+                                ann::USETYPE
                             ),
                             severity: XenoDiagSeverity::Err,
                         });
@@ -925,17 +928,17 @@ impl<'src> AnalyzerListener<'src> for JsonSchemaGenerator {
 
 fn trait_constraint_to_schema(name: &str) -> Option<Value> {
     match name {
-        "Numeric" | "NumberLiteral" => Some(json!({ "type": "number" })),
-        "IntegerLiteral" => Some(json!({ "type": "integer" })),
-        "StringLiteral" => Some(json!({ "type": "string" })),
-        "BoolLiteral" => Some(json!({ "type": "boolean" })),
-        "KeyTrait" => Some(json!({
+        ty::NUMERIC | ty::NUMBER_LITERAL => Some(json!({ "type": "number" })),
+        ty::INTEGER_LITERAL => Some(json!({ "type": "integer" })),
+        ty::STRING_LITERAL => Some(json!({ "type": "string" })),
+        ty::BOOL_LITERAL => Some(json!({ "type": "boolean" })),
+        ty::KEY_TRAIT => Some(json!({
             "anyOf": [
                 { "type": "string" },
                 { "type": "number" },
             ]
         })),
-        "HasLength" => Some(json!({
+        ty::HAS_LENGTH => Some(json!({
             "anyOf": [
                 { "type": "string" },
                 { "type": "array" },
@@ -955,7 +958,7 @@ fn apply_annotations(schema: &mut Value, annotations: &[Annotation], source: &st
     if schema.is_boolean()
         && annotations
             .iter()
-            .any(|annotation| annotation.ident.text(source) == "deprecated")
+            .any(|annotation| annotation.ident.text(source) == ann::DEPRECATED)
     {
         *schema = json!({ "allOf": [schema.clone()] });
     }
@@ -968,15 +971,15 @@ fn apply_annotations(schema: &mut Value, annotations: &[Annotation], source: &st
     for annotation in annotations {
         let number = first_number_arg(&annotation.params);
         match annotation.ident.text(source) {
-            "min" => insert_number(map, "minimum", number),
-            "max" => insert_number(map, "maximum", number),
-            "gt" => insert_number(map, "exclusiveMinimum", number),
-            "lt" => insert_number(map, "exclusiveMaximum", number),
-            "multipleof" => insert_number(map, "multipleOf", number),
-            "deprecated" => {
+            ann::MIN => insert_number(map, "minimum", number),
+            ann::MAX => insert_number(map, "maximum", number),
+            ann::GT => insert_number(map, "exclusiveMinimum", number),
+            ann::LT => insert_number(map, "exclusiveMaximum", number),
+            ann::MULTIPLEOF => insert_number(map, "multipleOf", number),
+            ann::DEPRECATED => {
                 map.insert("deprecated".to_string(), json!(true));
             }
-            "len" => {
+            ann::LEN => {
                 if let Some(n) = number {
                     if is_array {
                         map.insert("minItems".to_string(), json!(n));
@@ -987,9 +990,13 @@ fn apply_annotations(schema: &mut Value, annotations: &[Annotation], source: &st
                     }
                 }
             }
-            "minlen" => insert_number(map, if is_array { "minItems" } else { "minLength" }, number),
-            "maxlen" => insert_number(map, if is_array { "maxItems" } else { "maxLength" }, number),
-            "match" => {
+            ann::MINLEN => {
+                insert_number(map, if is_array { "minItems" } else { "minLength" }, number)
+            }
+            ann::MAXLEN => {
+                insert_number(map, if is_array { "maxItems" } else { "maxLength" }, number)
+            }
+            ann::MATCH => {
                 if let Some(pattern) = first_regex_arg(&annotation.params, source) {
                     map.insert("pattern".to_string(), json!(pattern));
                 }
@@ -1036,34 +1043,36 @@ fn schema_type_is(schema: &Value, expected: &str) -> bool {
 
 fn builtin_to_schema(name: &str) -> Option<Value> {
     let schema = match name {
-        "NEVER" => json!(false),
-        "string" | "strong_password" => json!({ "type": "string" }),
-        "char" => json!({ "type": "string", "minLength": 1, "maxLength": 1 }),
-        "uuid" => json!({ "type": "string", "format": "uuid" }),
-        "email" => json!({ "type": "string", "format": "email" }),
-        "url" => json!({ "type": "string", "format": "uri" }),
-        "hostname" => json!({ "type": "string", "format": "hostname" }),
-        "ip" => json!({ "type": "string", "anyOf": [{ "format": "ipv4" }, { "format": "ipv6" }] }),
-        "ipv4" => json!({ "type": "string", "format": "ipv4" }),
-        "ipv6" => json!({ "type": "string", "format": "ipv6" }),
-        "date" => json!({ "type": "string", "format": "date" }),
-        "datetime" => json!({ "type": "string", "format": "date-time" }),
-        "duration" => json!({ "type": "string", "format": "duration" }),
-        "semver" => json!({
+        ty::NEVER => json!(false),
+        ty::STRING => json!({ "type": "string" }),
+        ty::CHAR => json!({ "type": "string", "minLength": 1, "maxLength": 1 }),
+        ty::UUID => json!({ "type": "string", "format": "uuid" }),
+        ty::EMAIL => json!({ "type": "string", "format": "email" }),
+        ty::URL => json!({ "type": "string", "format": "uri" }),
+        ty::HOSTNAME => json!({ "type": "string", "format": "hostname" }),
+        ty::IP => {
+            json!({ "type": "string", "anyOf": [{ "format": "ipv4" }, { "format": "ipv6" }] })
+        }
+        ty::IPV4 => json!({ "type": "string", "format": "ipv4" }),
+        ty::IPV6 => json!({ "type": "string", "format": "ipv6" }),
+        ty::DATE => json!({ "type": "string", "format": "date" }),
+        ty::DATETIME => json!({ "type": "string", "format": "date-time" }),
+        ty::DURATION => json!({ "type": "string", "format": "duration" }),
+        ty::SEMVER => json!({
             "type": "string",
             "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z-.]+)?(?:\\+[0-9A-Za-z-.]+)?$"
         }),
-        "regex" => json!({ "type": "string", "format": "regex" }),
-        "xml" | "yaml" | "json" | "toml" | "csv" | "tsv" => json!({ "type": "string" }),
-        "binary" => json!({ "type": "string", "contentEncoding": "base64" }),
-        "file" => json!({ "type": "string", "format": "binary" }),
-        "bool" => json!({ "type": "boolean" }),
-        "number" | "f32" | "f64" | "decimal" => json!({ "type": "number" }),
-        "integer" | "bigint" => json!({ "type": "integer" }),
-        "any" => json!({}),
-        "null" => json!({ "type": "null" }),
-        "form" | "tagged" => json!({}),
-        "Dict" => json!({ "type": "object" }),
+        ty::REGEX => json!({ "type": "string", "format": "regex" }),
+        ty::XML | ty::YAML | ty::JSON | ty::TOML | ty::CSV | ty::TSV => json!({ "type": "string" }),
+        ty::BINARY => json!({ "type": "string", "contentEncoding": "base64" }),
+        ty::FILE => json!({ "type": "string", "format": "binary" }),
+        ty::BOOL => json!({ "type": "boolean" }),
+        ty::NUMBER | ty::F32 | ty::F64 | ty::DECIMAL => json!({ "type": "number" }),
+        ty::INTEGER | ty::BIGINT => json!({ "type": "integer" }),
+        ty::ANY => json!({}),
+        ty::NULL => json!({ "type": "null" }),
+        ty::FORM | ty::TAGGED => json!({}),
+        ty::DICT => json!({ "type": "object" }),
         _ => return integer_schema(name),
     };
     Some(schema)
@@ -1071,16 +1080,7 @@ fn builtin_to_schema(name: &str) -> Option<Value> {
 
 /// Builds an `integer` schema with bounds for sized int types like `u8`/`i16`.
 fn integer_schema(name: &str) -> Option<Value> {
-    let bits: u32 = name.get(1..).and_then(|b| b.parse().ok())?;
-    if !matches!(bits, 4 | 8 | 16 | 32 | 64 | 128) {
-        return None;
-    }
-    let signed = match name.as_bytes().first() {
-        Some(b'i') => true,
-        Some(b'u') => false,
-        _ => return None,
-    };
-
+    let (signed, bits) = ty::integer_layout(name)?;
     let mut schema = Map::new();
     schema.insert("type".to_string(), json!("integer"));
 

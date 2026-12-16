@@ -9,6 +9,9 @@ use std::collections::{
 
 use xenomorph_common::parser::Declaration;
 use xenomorph_common::semantic::{
+    annotation_names as ann,
+    is_type_utility,
+    type_names as ty,
     AnnotationArgument,
     OwnedField,
     OwnedLiteral,
@@ -22,6 +25,8 @@ use xenomorph_common::{
 };
 
 use super::{
+    local,
+    qualified,
     ts_import_specifier,
     typescript_property_name,
     typescript_string_literal,
@@ -29,13 +34,11 @@ use super::{
     AS_VALUE_ANNOTATION,
     DEFAULT_ENUM_DISCRIMINANT,
     DEFAULT_ENUM_VALUE,
+    NAMESPACE,
 };
 
-pub(crate) const ANNOTATION: &str = "TS::zod";
+pub(crate) const ANNOTATION: &str = qualified::ZOD;
 const SUFFIX: &str = "ZodSchema";
-const UTILITIES: &[&str] = &["Pick", "Omit", "Partial", "Complete", "Keyof", "Required"];
-/// Utilities that map a `z.object` to a `z.object`.
-const OBJECT_UTILITIES: &[&str] = &["Pick", "Omit", "Partial", "Complete"];
 
 /// Generated Zod code for one module.
 pub(crate) struct ZodSchemas {
@@ -304,7 +307,7 @@ impl ZodGenerator<'_> {
 
     fn declaration_schema(&mut self, definition: &TypeDefinition, params: &[String]) -> String {
         let context = definition.module_path.as_deref().unwrap_or_default();
-        if let Some(override_type) = definition.use_type("TS") {
+        if let Some(override_type) = definition.use_type(NAMESPACE) {
             return match override_type {
                 OwnedType::Literal(OwnedLiteral::String(code)) => format!("z.custom<{code}>()"),
                 other => self.schema(other, context, params),
@@ -404,17 +407,18 @@ impl ZodGenerator<'_> {
 
     /// `.default(value)` for the first `@default` or `@defaultIfMissing` annotation.
     fn default(&mut self, definition: &TypeDefinition, bigint: bool) -> String {
-        let Some(annotation) = definition
-            .annotations
-            .iter()
-            .find(|annotation| matches!(annotation.name.as_str(), "default" | "defaultIfMissing"))
-        else {
+        let Some(annotation) = definition.annotations.iter().find(|annotation| {
+            matches!(
+                annotation.name.as_str(),
+                ann::DEFAULT | ann::DEFAULT_IF_MISSING
+            )
+        }) else {
             return String::new();
         };
         let Some(argument) = annotation.type_argument(0) else {
             return String::new();
         };
-        if matches!(argument, OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty())
+        if matches!(argument, OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty())
         {
             // A missing value already parses as `undefined`, which is how TypeScript models `?T`.
             return String::new();
@@ -456,14 +460,14 @@ impl ZodGenerator<'_> {
                 _ => String::new(),
             };
             let method = match annotation.name.as_str() {
-                "min" | "minlen" => "min",
-                "max" | "maxlen" => "max",
-                "gt" => "gt",
-                "lt" => "lt",
-                "multipleof" => "multipleOf",
-                "len" if set => "size",
-                "len" => "length",
-                "match" => {
+                ann::MIN | ann::MINLEN => "min",
+                ann::MAX | ann::MAXLEN => "max",
+                ann::GT => "gt",
+                ann::LT => "lt",
+                ann::MULTIPLEOF => "multipleOf",
+                ann::LEN if set => "size",
+                ann::LEN => "length",
+                ann::MATCH => {
                     for argument in &annotation.arguments {
                         if let AnnotationArgument::Regex(pattern) = argument {
                             checks.add("regex", pattern.clone());
@@ -526,7 +530,7 @@ impl ZodGenerator<'_> {
         match (&definition.module_path, &definition.body) {
             (None, _) => matches!(
                 definition.name.as_str(),
-                "i64" | "i128" | "u64" | "u128" | "bigint" | "integer"
+                ty::I64 | ty::I128 | ty::U64 | ty::U128 | ty::BIGINT | ty::INTEGER
             ),
             (Some(module_path), Some(body)) if depth < 32 => {
                 self.is_bigint(body, module_path, depth + 1)
@@ -635,16 +639,16 @@ impl ZodGenerator<'_> {
         context: &str,
         params: &[String],
     ) -> String {
-        if UTILITIES.contains(&name) {
+        if is_type_utility(name) {
             return self.utility_schema(name, arguments, context, params);
         }
-        if let ("tagged", [base, _]) = (name, arguments) {
+        if let (ty::TAGGED, [base, _]) = (name, arguments) {
             return self.schema(base, context, params);
         }
-        if name == "form" {
+        if name == ty::FORM {
             return format!("z.instanceof({})", self.form_type);
         }
-        if let ("Dict", [key, value]) = (name, arguments) {
+        if let (ty::DICT, [key, value]) = (name, arguments) {
             return format!(
                 "z.record({}, {})",
                 self.schema(key, context, params),
@@ -661,22 +665,34 @@ impl ZodGenerator<'_> {
             return schema;
         }
         let schema = match name {
-            "string" | "date" | "duration" | "hostname" | "ip" | "ipv4" | "ipv6" | "semver"
-            | "strong_password" | "xml" | "yaml" | "json" | "toml" | "csv" | "tsv" => "z.string()",
-            "datetime" => "z.iso.datetime()",
-            "uuid" => "z.uuid()",
-            "email" => "z.email()",
-            "url" => "z.url()",
-            "bool" => "z.boolean()",
-            "number" | "f32" | "f64" | "decimal" => "z.number()",
-            "bigint" | "integer" => "z.bigint()",
-            "binary" => "z.instanceof(Uint8Array)",
-            "file" => "z.instanceof(File)",
-            "regex" => "z.instanceof(RegExp)",
-            "symbol" | "TS::symbol" => "z.symbol()",
-            "NEVER" => "z.never()",
-            "any" => "z.any()",
-            "null" => "z.null()",
+            ty::STRING
+            | ty::DATE
+            | ty::DURATION
+            | ty::HOSTNAME
+            | ty::IP
+            | ty::IPV4
+            | ty::IPV6
+            | ty::SEMVER
+            | ty::XML
+            | ty::YAML
+            | ty::JSON
+            | ty::TOML
+            | ty::CSV
+            | ty::TSV => "z.string()",
+            ty::DATETIME => "z.iso.datetime()",
+            ty::UUID => "z.uuid()",
+            ty::EMAIL => "z.email()",
+            ty::URL => "z.url()",
+            ty::BOOL => "z.boolean()",
+            ty::NUMBER | ty::F32 | ty::F64 | ty::DECIMAL => "z.number()",
+            ty::BIGINT | ty::INTEGER => "z.bigint()",
+            ty::BINARY => "z.instanceof(Uint8Array)",
+            ty::FILE => "z.instanceof(File)",
+            ty::REGEX => "z.instanceof(RegExp)",
+            local::SYMBOL | qualified::SYMBOL => "z.symbol()",
+            ty::NEVER => "z.never()",
+            ty::ANY => "z.any()",
+            ty::NULL => "z.null()",
             _ => return self.problem(format!("type '{name}' has no Zod mapping")),
         };
         schema.to_string()
@@ -699,7 +715,7 @@ impl ZodGenerator<'_> {
                 return self.untagged(definition);
             }
         }
-        if let ("Required", [target]) = (name, arguments) {
+        if let (ty::REQUIRED, [target]) = (name, arguments) {
             return match target {
                 OwnedType::Optional(inner) => self.schema(inner, context, params),
                 target if self.is_optional(target, context, params, 0) => {
@@ -717,36 +733,38 @@ impl ZodGenerator<'_> {
         let evaluated = match hierarchy.evaluate_type(&utility) {
             Ok(OwnedType::Named {
                 name: evaluated, ..
-            }) if UTILITIES.contains(&evaluated.as_str()) => {
+            }) if is_type_utility(evaluated.as_str()) => {
                 return self.problem(format!("cannot evaluate type utility '{name}'"));
             }
             Ok(evaluated) => evaluated,
             Err(error) => return self.problem(error.to_string()),
         };
         let method = match (name, arguments) {
-            ("Partial", [_]) => Some(".partial()".to_string()),
-            ("Complete", [_]) => Some(".required()".to_string()),
-            ("Keyof", [_]) => Some(".keyof()".to_string()),
-            ("Pick" | "Omit", [_, keys]) => hierarchy.evaluate_type(keys).ok().and_then(|keys| {
-                let keys = match keys {
-                    OwnedType::Sum(items) => items,
-                    key => vec![key],
-                };
-                let mask = keys
-                    .iter()
-                    .map(|key| match key {
-                        OwnedType::Literal(OwnedLiteral::String(key)) => {
-                            Some(format!("{}: true", typescript_property_name(key)))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Some(format!(
-                    ".{}({{ {} }})",
-                    name.to_lowercase(),
-                    mask.join(", ")
-                ))
-            }),
+            (ty::PARTIAL, [_]) => Some(".partial()".to_string()),
+            (ty::COMPLETE, [_]) => Some(".required()".to_string()),
+            (ty::KEYOF, [_]) => Some(".keyof()".to_string()),
+            (ty::PICK | ty::OMIT, [_, keys]) => {
+                hierarchy.evaluate_type(keys).ok().and_then(|keys| {
+                    let keys = match keys {
+                        OwnedType::Sum(items) => items,
+                        key => vec![key],
+                    };
+                    let mask = keys
+                        .iter()
+                        .map(|key| match key {
+                            OwnedType::Literal(OwnedLiteral::String(key)) => {
+                                Some(format!("{}: true", typescript_property_name(key)))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(format!(
+                        ".{}({{ {} }})",
+                        if name == ty::PICK { "pick" } else { "omit" },
+                        mask.join(", ")
+                    ))
+                })
+            }
             _ => None,
         };
         if let (Some(method), Some(target)) = (method, target) {
@@ -786,7 +804,7 @@ impl ZodGenerator<'_> {
             return false;
         };
         let Some(module_path) = definition.module_path.as_deref() else {
-            return OBJECT_UTILITIES.contains(&definition.name.as_str())
+            return ty::STRUCT_UTILITIES.contains(&definition.name.as_str())
                 && arguments
                     .first()
                     .is_some_and(|target| self.is_object(target, context, params, depth + 1));
@@ -800,9 +818,12 @@ impl ZodGenerator<'_> {
         is_tagged(definition)
             && !self.stack.contains(&key)
             && !self.recursive.contains(&key)
-            && definition.use_type("TS").is_none()
+            && definition.use_type(NAMESPACE).is_none()
             && !definition.annotations.iter().any(|annotation| {
-                matches!(annotation.name.as_str(), "default" | "defaultIfMissing")
+                matches!(
+                    annotation.name.as_str(),
+                    ann::DEFAULT | ann::DEFAULT_IF_MISSING
+                )
             })
             && definition
                 .body
@@ -834,8 +855,7 @@ impl ZodGenerator<'_> {
         context: &str,
         params: &[String],
     ) -> String {
-        let field = |local: &str, default| {
-            let name = format!("TS::{local}");
+        let field = |name: &str, default| {
             definition
                 .annotations
                 .iter()
@@ -847,8 +867,8 @@ impl ZodGenerator<'_> {
                 .unwrap_or_else(|| String::from(default))
         };
         let names = (
-            field("enum_discriminant", DEFAULT_ENUM_DISCRIMINANT),
-            field("enum_value", DEFAULT_ENUM_VALUE),
+            field(qualified::ENUM_DISCRIMINANT, DEFAULT_ENUM_DISCRIMINANT),
+            field(qualified::ENUM_VALUE, DEFAULT_ENUM_VALUE),
         );
         self.variants_schema(
             variants,
@@ -955,31 +975,31 @@ fn builtin_parts(name: &str) -> Option<BuiltinParts> {
     const INT: &str = "z.number().int()";
     const BIG: &str = "z.bigint()";
     Some(match name {
-        "char" => ("z.string()", &[("length", "1")]),
-        "i4" => (INT, &[("min", "-8"), ("max", "7")]),
-        "i8" => (INT, &[("min", "-128"), ("max", "127")]),
-        "i16" => (INT, &[("min", "-32768"), ("max", "32767")]),
-        "i32" => (INT, &[("min", "-2147483648"), ("max", "2147483647")]),
-        "u4" => (INT, &[("min", "0"), ("max", "15")]),
-        "u8" => (INT, &[("min", "0"), ("max", "255")]),
-        "u16" => (INT, &[("min", "0"), ("max", "65535")]),
-        "u32" => (INT, &[("min", "0"), ("max", "4294967295")]),
-        "i64" => (
+        ty::CHAR => ("z.string()", &[("length", "1")]),
+        ty::I4 => (INT, &[("min", "-8"), ("max", "7")]),
+        ty::I8 => (INT, &[("min", "-128"), ("max", "127")]),
+        ty::I16 => (INT, &[("min", "-32768"), ("max", "32767")]),
+        ty::I32 => (INT, &[("min", "-2147483648"), ("max", "2147483647")]),
+        ty::U4 => (INT, &[("min", "0"), ("max", "15")]),
+        ty::U8 => (INT, &[("min", "0"), ("max", "255")]),
+        ty::U16 => (INT, &[("min", "0"), ("max", "65535")]),
+        ty::U32 => (INT, &[("min", "0"), ("max", "4294967295")]),
+        ty::I64 => (
             BIG,
             &[
                 ("min", "-9223372036854775808"),
                 ("max", "9223372036854775807"),
             ],
         ),
-        "u64" => (BIG, &[("min", "0"), ("max", "18446744073709551615")]),
-        "i128" => (
+        ty::U64 => (BIG, &[("min", "0"), ("max", "18446744073709551615")]),
+        ty::I128 => (
             BIG,
             &[
                 ("min", "-170141183460469231731687303715884105728"),
                 ("max", "170141183460469231731687303715884105727"),
             ],
         ),
-        "u128" => (
+        ty::U128 => (
             BIG,
             &[
                 ("min", "0"),
@@ -1002,7 +1022,7 @@ fn js_value(value: &OwnedType, bigint: bool) -> Option<String> {
         OwnedType::Literal(OwnedLiteral::Integer { value, .. }) => value.to_string(),
         OwnedType::Literal(OwnedLiteral::Float { value, .. }) => value.to_string(),
         OwnedType::Literal(OwnedLiteral::Boolean(value)) => value.to_string(),
-        OwnedType::Named { name, arguments } if name == "null" && arguments.is_empty() => {
+        OwnedType::Named { name, arguments } if name == ty::NULL && arguments.is_empty() => {
             "null".to_string()
         }
         OwnedType::Tuple(items) => {

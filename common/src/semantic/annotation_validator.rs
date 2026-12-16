@@ -1,3 +1,7 @@
+use crate::semantic::{
+    annotation_names as ann,
+    type_names as ty,
+};
 use std::collections::HashMap;
 
 use crate::parser::{
@@ -217,17 +221,19 @@ impl<'context> AnnotationValidator<'context> {
             let Some(param) = annotation.parameter_at(index) else {
                 continue;
             };
-            if annotation.name == "default"
+            if annotation.name == ann::DEFAULT
                 && matches!(arg,
                     Expr::Type(Type::Simple(SimpleType::Identifier(identifier, None)))
-                        if identifier.text(self.source) == "null")
+                        if identifier.text(self.source) == ty::NULL)
             {
                 errors.push(XenoDiagnostic {
                     tags: vec![],
                     severity: crate::XenoDiagSeverity::Err,
                     location: Self::expr_location(arg),
-                    message: "Annotation '@default' does not accept null, even for nullable types. Use '@defaultIfMissing(null)' instead."
-                        .to_string(),
+                    message: format!(
+                        "Annotation '@{}' does not accept {null}, even for nullable types. Use '@{}({null})' instead.",
+                        ann::DEFAULT, ann::DEFAULT_IF_MISSING, null = ty::NULL,
+                    ),
                 });
                 continue;
             }
@@ -243,7 +249,7 @@ impl<'context> AnnotationValidator<'context> {
                         Self::expected_name(target, &param.constraint),
                     ),
                 });
-            } else if annotation.name == "multipleof" {
+            } else if annotation.name == ann::MULTIPLEOF {
                 let positive = match arg {
                     Expr::Type(Type::Simple(SimpleType::Literal(Literal::Int(integer)))) => {
                         integer.value > 0.into()
@@ -258,9 +264,10 @@ impl<'context> AnnotationValidator<'context> {
                         tags: vec![],
                         severity: crate::XenoDiagSeverity::Err,
                         location: Self::expr_location(arg),
-                        message:
-                            "Annotation '@multipleof' argument 'value' must be greater than zero."
-                                .to_string(),
+                        message: format!(
+                            "Annotation '@{0}' argument 'value' must be greater than zero.",
+                            ann::MULTIPLEOF
+                        ),
                     });
                 }
             }
@@ -359,7 +366,7 @@ impl<'context> AnnotationValidator<'context> {
     fn is_simple_value(&self, simple: &SimpleType) -> bool {
         match simple {
             SimpleType::Literal(_) => true,
-            SimpleType::Identifier(identifier, None) => identifier.text(self.source) == "null",
+            SimpleType::Identifier(identifier, None) => identifier.text(self.source) == ty::NULL,
             _ => false,
         }
     }
@@ -394,8 +401,8 @@ impl<'context> AnnotationValidator<'context> {
                         Literal::Int(_) | Literal::Float(_) => {
                             OwnedType::named(literal.semantic_type_name(self.source))
                         }
-                        Literal::String(_, _) => OwnedType::named("string"),
-                        Literal::Boolean(_, _) => OwnedType::named("bool"),
+                        Literal::String(_, _) => OwnedType::named(ty::STRING),
+                        Literal::Boolean(_, _) => OwnedType::named(ty::BOOL),
                     };
                     self.scope.implements_trait(&candidate, &required.name)
                 }
@@ -471,7 +478,7 @@ impl<'context> AnnotationValidator<'context> {
             }
             Expr::Type(Type::Simple(SimpleType::Optional(_))) => "optional type",
             Expr::Type(Type::Simple(SimpleType::Identifier(_, _))) => "identifier",
-            Expr::Type(Type::Simple(SimpleType::Array(_, _))) => "array",
+            Expr::Type(Type::Simple(SimpleType::Array(_, _))) => ty::ARRAY,
             Expr::Type(Type::Tuple(_)) => "list",
             Expr::Type(Type::Set(_)) => "set",
             Expr::Type(Type::Struct(_)) => "struct",
@@ -531,20 +538,22 @@ impl<'src, 'context> AnalyzerListener<'src> for AnnotationValidator<'context> {
             } else {
                 None
             };
-            if annotation.name == "defaultIfMissing"
+            if annotation.name == ann::DEFAULT_IF_MISSING
                 && target.is_some_and(|target| {
                     !self
                         .scope
                         .type_hierarchy
-                        .is_assignable_to(&OwnedType::named("null"), target)
+                        .is_assignable_to(&OwnedType::named(ty::NULL), target)
                 })
             {
                 errors.push(XenoDiagnostic {
                     tags: vec![],
                     location: *name,
                     severity: crate::XenoDiagSeverity::Warn,
-                    message: "Annotation '@defaultIfMissing' is on a non-nullable type; use '@default' instead. It behaves like '@default' here."
-                        .to_string(),
+                    message: format!(
+                        "Annotation '@{}' is on a non-nullable type; use '@{default}' instead. It behaves like '@{default}' here.",
+                        ann::DEFAULT_IF_MISSING, default = ann::DEFAULT,
+                    ),
                 });
             }
             self.validate_args(annotation, target, name, args, errors);

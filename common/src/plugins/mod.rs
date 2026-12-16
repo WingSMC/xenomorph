@@ -23,6 +23,22 @@ use std::sync::{
 };
 pub use xenomorph_plugin_api as abi;
 
+/// Declare a plugin namespace and derive both metadata (`local::NAME`) and
+/// source (`qualified::NAME`) spellings as constants usable in match patterns.
+#[macro_export]
+macro_rules! plugin_names {
+    ($namespace:literal, $($id:ident => $name:literal),+ $(,)?) => {
+        const NAMESPACE: &str = $namespace;
+        const NAMESPACE_PREFIX: &str = concat!($namespace, "::");
+        mod local {
+            $(pub const $id: &str = $name;)+
+        }
+        mod qualified {
+            $(pub const $id: &str = concat!($namespace, "::", $name);)+
+        }
+    };
+}
+
 /// A factory function that creates a fresh listener instance for each analysis run.
 pub type ListenerFactory = fn(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>>;
 pub type LifecycleCallback = fn(&Config) -> Result<(), String>;

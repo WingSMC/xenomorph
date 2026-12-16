@@ -165,6 +165,7 @@ impl<'src, 'context> AnalyzerListener<'src> for IntersectionValidator<'context> 
             return;
         }
 
+        let never = crate::semantic::type_names::NEVER;
         let (location, message) = self
             .scope
             .type_hierarchy
@@ -177,7 +178,7 @@ impl<'src, 'context> AnalyzerListener<'src> for IntersectionValidator<'context> 
                             .map(|item| item.get_last_token())
                             .unwrap_or_default(),
                         format!(
-                            "Types '{}' cannot be intersected because their intersection is NEVER.",
+                            "Types '{}' cannot be intersected because their intersection is {never}.",
                             resolved
                                 .iter()
                                 .map(OwnedType::display_name)
@@ -190,7 +191,7 @@ impl<'src, 'context> AnalyzerListener<'src> for IntersectionValidator<'context> 
                     (
                         items[right].get_last_token(),
                         format!(
-                            "Types '{}' and '{}' cannot be intersected because their intersection is NEVER.",
+                            "Types '{}' and '{}' cannot be intersected because their intersection is {never}.",
                             resolved[left].display_name(),
                             resolved[right].display_name(),
                         ),
