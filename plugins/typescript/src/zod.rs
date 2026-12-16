@@ -55,6 +55,7 @@ pub(crate) fn generate(
     source: &str,
     module_path: &str,
     hierarchy: &TypeHierarchy,
+    form_type: &str,
     errors: &mut Vec<XenoDiagnostic>,
 ) -> Option<ZodSchemas> {
     let mut roots = Vec::new();
@@ -84,6 +85,7 @@ pub(crate) fn generate(
     }
 
     let mut generator = ZodGenerator {
+        form_type,
         hierarchy,
         module_path,
         public,
@@ -169,6 +171,7 @@ fn declaration<'h>(
 }
 
 struct ZodGenerator<'a> {
+    form_type: &'a str,
     hierarchy: &'a TypeHierarchy,
     module_path: &'a str,
     /// Names of `pub` local declarations.
@@ -634,6 +637,12 @@ impl ZodGenerator<'_> {
     ) -> String {
         if UTILITIES.contains(&name) {
             return self.utility_schema(name, arguments, context, params);
+        }
+        if let ("tagged", [base, _]) = (name, arguments) {
+            return self.schema(base, context, params);
+        }
+        if name == "form" {
+            return format!("z.instanceof({})", self.form_type);
         }
         if let ("Dict", [key, value]) = (name, arguments) {
             return format!(
@@ -1134,6 +1143,17 @@ mod tests {
         let mut errors = Vec::new();
         generator.on_before_ast(&ast, &mut errors);
         (generator.out, errors)
+    }
+
+    #[test]
+    fn forms_and_tags_validate_only_the_runtime_container_and_base() {
+        let source = "pub type Request = { body: form<string>, id: tagged<string, bool>, attachment: file } @TS::zod();";
+        let (out, errors) = generate_module(&[("test", source, &[])], "test");
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(out.contains("z.instanceof(FormData)"), "{out}");
+        assert!(out.contains("z.instanceof(File)"), "{out}");
+        assert!(out.contains("z.string()"), "{out}");
+        assert!(out.contains("$Tagged<string, boolean>"), "{out}");
     }
 
     #[test]

@@ -30,6 +30,7 @@ use xenomorph_common::semantic::{
     declaration_annotations,
     is_type_utility,
     required_file_type_diagnostic,
+    required_form_type_diagnostic,
     simple_to_owned_type,
     type_to_owned_type,
     unsupported_target_type_diagnostic,
@@ -253,6 +254,14 @@ fn provide_config_schema() -> &'static str {
                 "type": "string",
                 "description": "Java package the generated DTOs belong to, e.g. `com.xyz.model`."
             },
+            "form_type": {
+                "type": "string", "minLength": 1,
+                "description": "Java form container class. Required for form<T>. Fully qualified names are imported."
+            },
+            "form_generic": {
+                "type": "boolean", "default": false,
+                "description": "Pass the payload type to a generic Java form class."
+            },
             "file_type": {
                 "type": "string",
                 "minLength": 1,
@@ -349,6 +358,8 @@ struct JavaGenerator {
     /// Java fully qualified class name that maps from the `file` type of Xenomorph,
     /// e.g., `javax.servlet.http.Part` or `jakarta.servlet.http.Part`.
     file_type: Result<String, String>,
+    form_type: Result<String, String>,
+    form_generic: bool,
     /// Complete semantic type graph used to expand transparent aliases.
     type_hierarchy: TypeHierarchy,
     /// Generated files for the current module: (type name, file contents).
@@ -378,6 +389,8 @@ impl JavaGenerator {
             blanket_builder: false,
             blanket_data: false,
             file_type: configured_file_type(&Config::default()),
+            form_type: configured_reference(&Config::default(), "form_type"),
+            form_generic: false,
             type_hierarchy: TypeHierarchy::default(),
             files: Vec::new(),
             constants: Vec::new(),
@@ -393,19 +406,24 @@ fn create_generator(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
 }
 
 fn create_analyzer(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
-    Box::new(FileTypeValidator::new(
-        "Java",
-        configured_file_type(config).err(),
-    ))
+    Box::new(
+        FileTypeValidator::new("Java", configured_file_type(config).err())
+            .with_form_error(configured_reference(config, "form_type").err()),
+    )
 }
 
 fn configured_file_type(config: &Config) -> Result<String, String> {
-    let guidance = "Set file_type in [plugins.java] in xenomorph.toml to a Java reference type.";
+    configured_reference(config, "file_type")
+}
+
+fn configured_reference(config: &Config, key: &str) -> Result<String, String> {
+    let guidance =
+        format!("Set {key} in [plugins.java] in xenomorph.toml to a Java reference type.");
     let value = config
         .plugins
         .config
         .get(NAME)
-        .and_then(|value| value.get("file_type"))
+        .and_then(|value| value.get(key))
         .and_then(ConfigValue::as_str)
         .ok_or_else(|| guidance.to_string())?;
     if !value.split('.').all(|part| {
@@ -414,7 +432,7 @@ fn configured_file_type(config: &Config) -> Result<String, String> {
             && chars.all(is_java_identifier_part)
             && !is_java_keyword(part)
     }) {
-        return Err(format!("Invalid Java file_type '{value}'. {guidance}"));
+        return Err(format!("Invalid Java {key} '{value}'. {guidance}"));
     }
     Ok(value.to_string())
 }
@@ -423,9 +441,12 @@ fn configured_generator(config: &Config) -> JavaGenerator {
     let mut generator = JavaGenerator::new();
     generator.workdir = config.workdir.clone();
     generator.file_type = configured_file_type(config);
+    generator.form_type = configured_reference(config, "form_type");
     let plugin_configs = &config.plugins.config;
 
     if let Some(ConfigValue::Table(cfg)) = plugin_configs.get("java") {
+        generator.form_generic =
+            matches!(cfg.get("form_generic"), Some(ConfigValue::Boolean(true)));
         if let Some(ConfigValue::String(output)) = cfg.get("output") {
             generator.output_dir = Some(PathBuf::from(output));
         }
@@ -583,6 +604,15 @@ impl<'src> AnalyzerListener<'src> for JavaGenerator {
                 &self.type_hierarchy,
                 &self.source,
             )
+            .or_else(|| {
+                required_form_type_diagnostic(
+                    "Java",
+                    self.form_type.as_ref().err().map(String::as_str),
+                    ty,
+                    &self.type_hierarchy,
+                    &self.source,
+                )
+            })
             .or_else(|| {
                 unsupported_target_type_diagnostic(
                     "Java",
@@ -2091,6 +2121,23 @@ impl JavaGenerator {
             };
         }
 
+        if let ("tagged", [base, _]) = (name, arguments) {
+            return self.owned_type_to_java(base, imports);
+        }
+        if let ("form", [payload]) = (name, arguments) {
+            let Ok(code) = &self.form_type else {
+                return String::new();
+            };
+            let base = self.use_type_to_java(
+                &OwnedType::Literal(OwnedLiteral::String(code.clone())),
+                imports,
+            );
+            return if self.form_generic {
+                format!("{base}<{}>", self.owned_type_to_java(payload, imports))
+            } else {
+                base
+            };
+        }
         if name == "file" {
             return match &self.file_type {
                 Ok(code) => self.use_type_to_java(
@@ -2189,7 +2236,8 @@ fn native_type_to_java(name: &str, imports: &mut BTreeSet<String>) -> Option<Str
 }
 
 fn has_native_java_mapping(name: &str) -> bool {
-    name == "file" || native_type_to_java(name, &mut BTreeSet::new()).is_some()
+    matches!(name, "file" | "form" | "tagged")
+        || native_type_to_java(name, &mut BTreeSet::new()).is_some()
 }
 
 /// Renders `@java::Data`-style annotations as Java decorators, e.g.
@@ -3774,6 +3822,31 @@ mod tests {
             errors[0].message,
             "Java type identifier 'class' conflicts with a reserved keyword."
         );
+    }
+
+    #[test]
+    fn forms_support_plain_and_generic_java_containers() {
+        let source = "type Request = { data: form<tagged<string, bool>> };";
+        let ast = parse(source);
+        for (generic, field) in [(false, "Form data"), (true, "Form<String> data")] {
+            let mut config = Config::default();
+            config.plugins.config.insert(
+                NAME.into(),
+                format!("{{ form_type = 'app.Form', form_generic = {generic} }}")
+                    .parse::<ConfigValue>()
+                    .unwrap(),
+            );
+            let configured = configured_generator(&config);
+            let mut generator = generator_with_declarations(&ast, source);
+            generator.form_type = configured.form_type;
+            generator.form_generic = configured.form_generic;
+            let mut errors = Vec::new();
+            generator.on_before_ast(&ast, &mut errors);
+            assert!(errors.is_empty(), "{errors:#?}");
+            let output = generated(&generator, "Request");
+            assert!(output.contains("import app.Form;"), "{output}");
+            assert!(output.contains(field), "{output}");
+        }
     }
 
     #[test]

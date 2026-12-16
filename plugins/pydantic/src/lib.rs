@@ -41,6 +41,7 @@ use xenomorph_common::plugins::{
 };
 use xenomorph_common::semantic::{
     required_file_type_diagnostic,
+    required_form_type_diagnostic,
     simple_to_owned_type,
     type_to_owned_type,
     unsupported_target_type_diagnostic,
@@ -270,6 +271,20 @@ fn provide_config_schema() -> &'static str {
                 "enum": ["allow", "ignore", "forbid"],
                 "description": "Default `extra` behaviour for every generated model. `@pydantic::extra` overrides it per model."
             },
+            "form_type": {
+                "type": "object",
+                "description": "Importable Pydantic-compatible form container. Required for form<T>.",
+                "properties": {
+                    "module": { "type": "string", "minLength": 1 },
+                    "name": { "type": "string", "minLength": 1 }
+                },
+                "required": ["module", "name"],
+                "additionalProperties": false
+            },
+            "form_generic": {
+                "type": "boolean", "default": false,
+                "description": "Use Container[T] instead of Annotated[Container, T]."
+            },
             "file_type": {
                 "type": "object",
                 "description": "Python type used for the file builtin. Required when the schema uses file. The type must support Pydantic validation.",
@@ -290,23 +305,25 @@ fn create_generator(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
 }
 
 fn configured_file_type(config: &Config) -> Result<(String, String), String> {
-    let guidance = "Set module and name in [plugins.pydantic.file_type] in xenomorph.toml.";
+    configured_import(config, "file_type")
+}
+
+fn configured_import(config: &Config, key: &str) -> Result<(String, String), String> {
+    let guidance = format!("Set module and name in [plugins.pydantic.{key}] in xenomorph.toml.");
     let value = config
         .plugins
         .config
         .get(NAME)
-        .and_then(|value| value.get("file_type"))
+        .and_then(|value| value.get(key))
         .ok_or_else(|| guidance.to_string())?;
     let table = value
         .as_table()
-        .ok_or_else(|| format!("file_type must be a table. {guidance}"))?;
+        .ok_or_else(|| format!("{key} must be a table. {guidance}"))?;
     if table
         .keys()
         .any(|key| !matches!(key.as_str(), "module" | "name"))
     {
-        return Err(format!(
-            "file_type accepts only module and name. {guidance}"
-        ));
+        return Err(format!("{key} accepts only module and name. {guidance}"));
     }
     let module = table
         .get("module")
@@ -324,7 +341,7 @@ fn configured_file_type(config: &Config) -> Result<(String, String), String> {
                 .all(|part| is_python_identifier(part) && !is_python_keyword(part)));
     if !valid_module || !is_python_identifier(name) || is_python_keyword(name) {
         return Err(format!(
-            "file_type requires a valid Python module and imported type name. {guidance}"
+            "{key} requires a valid Python module and imported type name. {guidance}"
         ));
     }
     Ok((module.to_string(), name.to_string()))
@@ -334,6 +351,15 @@ fn configured_generator(config: &Config) -> PydanticGenerator {
     let mut generator = PydanticGenerator::new();
     generator.workdir = config.workdir.clone();
     generator.file_type = configured_file_type(config);
+    generator.form_type = configured_import(config, "form_type");
+    generator.form_generic = matches!(
+        config
+            .plugins
+            .config
+            .get(NAME)
+            .and_then(|v| v.get("form_generic")),
+        Some(ConfigValue::Boolean(true))
+    );
     if let Some(ConfigValue::Table(table)) = config.plugins.config.get(NAME) {
         if let Some(ConfigValue::String(output)) = table.get("output") {
             generator.output_dir = Some(PathBuf::from(output));
@@ -355,7 +381,8 @@ fn configured_generator(config: &Config) -> PydanticGenerator {
 
 fn create_analyzer(config: &Config) -> Box<dyn for<'a> AnalyzerListener<'a>> {
     Box::new(PydanticAnalyzer {
-        file_types: FileTypeValidator::new("Pydantic", configured_file_type(config).err()),
+        file_types: FileTypeValidator::new("Pydantic", configured_file_type(config).err())
+            .with_form_error(configured_import(config, "form_type").err()),
         ..PydanticAnalyzer::default()
     })
 }
@@ -960,7 +987,7 @@ fn sized_integer(name: &str) -> Option<Builtin> {
 }
 
 fn has_native_python_mapping(name: &str) -> bool {
-    name == "Dict" || builtin(name).is_some()
+    matches!(name, "Dict" | "form" | "tagged") || builtin(name).is_some()
 }
 
 // ── Generated code fragments ────────────────────────────────────────
@@ -1094,6 +1121,8 @@ struct PydanticGenerator {
     package: Option<String>,
     default_extra: Option<String>,
     file_type: Result<(String, String), String>,
+    form_type: Result<(String, String), String>,
+    form_generic: bool,
     abs_path: PathBuf,
     module_path: String,
     imported_types: HashMap<String, Vec<String>>,
@@ -1121,6 +1150,8 @@ impl PydanticGenerator {
             package: None,
             default_extra: None,
             file_type: configured_file_type(&Config::default()),
+            form_type: configured_import(&Config::default(), "form_type"),
+            form_generic: false,
             abs_path: PathBuf::new(),
             module_path: String::new(),
             imported_types: HashMap::new(),
@@ -2246,7 +2277,9 @@ impl PydanticGenerator {
                 module_path: None,
                 name,
                 arguments,
-            } if name == "file" => self.render_named(ty, name, arguments),
+            } if matches!(name.as_str(), "file" | "form" | "tagged") => {
+                self.render_named(ty, name, arguments)
+            }
             OwnedType::Qualified {
                 module_path,
                 name,
@@ -2310,6 +2343,26 @@ impl PydanticGenerator {
     }
 
     fn render_named(&self, ty: &OwnedType, name: &str, arguments: &[OwnedType]) -> String {
+        if let ("form", [payload]) = (name, arguments) {
+            let Ok((module, symbol)) = &self.form_type else {
+                return String::new();
+            };
+            let base = self.symbol(module, symbol);
+            let payload = self.render(payload);
+            return if self.form_generic {
+                format!("{base}[{payload}]")
+            } else {
+                format!("{}[{base}, {payload}]", self.symbol("typing", "Annotated"))
+            };
+        }
+        if let ("tagged", [base, tag]) = (name, arguments) {
+            return format!(
+                "{}[{}, {}]",
+                self.symbol("typing", "Annotated"),
+                self.render(base),
+                self.render(tag)
+            );
+        }
         if let ("Dict", [key, value]) = (name, arguments) {
             return format!("dict[{}, {}]", self.render(key), self.render(value));
         }
@@ -2493,6 +2546,15 @@ impl<'src> AnalyzerListener<'src> for PydanticGenerator {
             &self.type_hierarchy,
             &self.source,
         )
+        .or_else(|| {
+            required_form_type_diagnostic(
+                "Pydantic",
+                self.form_type.as_ref().err().map(String::as_str),
+                ty,
+                &self.type_hierarchy,
+                &self.source,
+            )
+        })
         .or_else(|| {
             unsupported_target_type_diagnostic(
                 "Pydantic",

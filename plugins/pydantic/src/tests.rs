@@ -162,6 +162,25 @@ fn file_config(value: &str) -> Config {
 }
 
 #[test]
+fn form_container_imports_and_tags_are_independent_of_files() {
+    let source = "type Body = form<string>; type Connected = tagged<string, bool>;";
+    for (generic, expected) in [(false, "Annotated[Form, str]"), (true, "Form[str]")] {
+        let config = file_config(&format!(
+            "form_type = {{ module = 'app', name = 'Form' }}, form_generic = {generic}"
+        ));
+        let (output, errors) = generate_with(source, |generator| {
+            let configured = configured_generator(&config);
+            generator.form_type = configured.form_type;
+            generator.form_generic = configured.form_generic;
+        });
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(output.contains("from app import Form"), "{output}");
+        assert!(output.contains(expected), "{output}");
+        assert!(output.contains("Annotated[str, bool]"), "{output}");
+    }
+}
+
+#[test]
 fn configured_file_import_is_used_in_aliases_fields_collections_and_generics() {
     let config = file_config("file_type = { module = 'pydantic', name = 'Base64Bytes' }");
     let source = concat!(

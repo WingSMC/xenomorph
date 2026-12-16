@@ -426,6 +426,9 @@ impl JsonSchemaGenerator {
             }
         }
 
+        if let ("form", Some([value])) | ("tagged", Some([value, _])) = (name, arguments) {
+            return self.simple_type_to_schema(value, context);
+        }
         if let ("Dict", Some([_, value])) = (name, arguments) {
             return json!({
                 "type": "object",
@@ -493,6 +496,12 @@ impl JsonSchemaGenerator {
 
     fn owned_type_to_schema(&self, ty: &OwnedType) -> Value {
         match ty {
+            OwnedType::Named { name, arguments }
+            | OwnedType::Qualified {
+                name, arguments, ..
+            } if matches!(name.as_str(), "form" | "tagged") && !arguments.is_empty() => {
+                self.owned_type_to_schema(&arguments[0])
+            }
             OwnedType::Named { name, arguments }
             | OwnedType::Qualified {
                 name, arguments, ..
@@ -1053,6 +1062,7 @@ fn builtin_to_schema(name: &str) -> Option<Value> {
         "integer" | "bigint" => json!({ "type": "integer" }),
         "any" => json!({}),
         "null" => json!({ "type": "null" }),
+        "form" | "tagged" => json!({}),
         "Dict" => json!({ "type": "object" }),
         _ => return integer_schema(name),
     };
@@ -1476,6 +1486,13 @@ mod tests {
                 ]
             }))
         );
+    }
+
+    #[test]
+    fn forms_and_tags_preserve_the_wire_schema() {
+        let defs = generate_defs("type Payload = form<tagged<uuid, bool>>;");
+        assert_eq!(defs["Payload"]["type"], "string");
+        assert_eq!(defs["Payload"]["format"], "uuid");
     }
 
     #[test]

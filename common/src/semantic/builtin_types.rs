@@ -598,6 +598,29 @@ static FILE: XenoType = XenoType {
     parents: Some(ANY_PARENT),
 };
 
+static FORM: XenoType = XenoType {
+    name: "form",
+    documentation: Some("A form container carrying a payload of type T."),
+    generic_params: Some(&[&UNCONSTRAINED_PARAMETER]),
+    parents: Some(ANY_PARENT),
+};
+
+static TAGGED: XenoType = XenoType {
+    name: "tagged",
+    documentation: Some("A Base value with a type-level Tag. The tag is not a wire field."),
+    generic_params: Some(&[
+        &GenericParam {
+            name: "Base",
+            constraint: None,
+        },
+        &GenericParam {
+            name: "Tag",
+            constraint: None,
+        },
+    ]),
+    parents: Some(ANY_PARENT),
+};
+
 static JSON: XenoType = XenoType {
     name: "json",
     documentation: Some(
@@ -813,6 +836,8 @@ pub static BUILTIN_TYPES: &[&XenoType] = &[
     &URL,
     &BINARY,
     &FILE,
+    &FORM,
+    &TAGGED,
     &JSON,
     &XML,
     &YAML,

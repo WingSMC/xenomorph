@@ -2151,6 +2151,18 @@ impl TypeHierarchy {
         domain
     }
 
+    fn tagged_base(ty: &OwnedType) -> Option<&OwnedType> {
+        match ty {
+            OwnedType::Named { name, arguments }
+            | OwnedType::Qualified {
+                module_path: None,
+                name,
+                arguments,
+            } if name == "tagged" && arguments.len() == 2 => arguments.first(),
+            _ => None,
+        }
+    }
+
     fn type_implements_trait_inner(
         &self,
         candidate: &OwnedType,
@@ -2158,6 +2170,9 @@ impl TypeHierarchy {
         required: &OwnedTrait,
         visited: &mut HashSet<String>,
     ) -> bool {
+        if let Some(base) = Self::tagged_base(candidate) {
+            return self.type_implements_trait_inner(base, context, required, visited);
+        }
         if matches!(required.kind, OwnedTraitKind::Sum(_))
             && !visited.insert(format!(
                 "trait:{}:{context:?}:{}",
@@ -2402,6 +2417,32 @@ impl TypeHierarchy {
             self.evaluate_type(target)
                 .unwrap_or_else(|_| target.clone())
         };
+        // The ordinary ancestry walk compares names only. A specialized form
+        // or tag also requires the same arguments, including through aliases.
+        if matches!(
+            target,
+            OwnedType::Named { .. } | OwnedType::Qualified { .. }
+        ) {
+            let resolved = self.resolve_transparent_aliases(&target);
+            if let OwnedType::Qualified {
+                module_path: None,
+                name,
+                arguments,
+            } = &resolved
+            {
+                if matches!(name.as_str(), "form" | "tagged") && !arguments.is_empty() {
+                    let candidate = self.resolve_transparent_aliases(&candidate);
+                    let mut current = &candidate;
+                    while current != &resolved {
+                        let Some(base) = Self::tagged_base(current) else {
+                            return false;
+                        };
+                        current = base;
+                    }
+                    return true;
+                }
+            }
+        }
         match &target {
             OwnedType::Optional(inner) => {
                 self.is_assignable_to(&candidate, inner)
@@ -2699,6 +2740,9 @@ impl TypeHierarchy {
 
         if key == *target {
             return true;
+        }
+        if let Some(base) = Self::tagged_base(candidate) {
+            return self.is_type_compatible_inner(base, context, target, visited);
         }
         if key.module_path.is_none() && key.name == "NEVER" {
             return true;
@@ -3328,6 +3372,26 @@ mod tests {
                 }),
             ]
         );
+    }
+
+    #[test]
+    fn tags_refine_the_base_and_forms_keep_their_payload() {
+        let hierarchy = utility_hierarchy();
+        let tagged = |tag| OwnedType::Named {
+            name: "tagged".into(),
+            arguments: vec![OwnedType::named("string"), OwnedType::named(tag)],
+        };
+        let form = |payload| OwnedType::Named {
+            name: "form".into(),
+            arguments: vec![payload],
+        };
+        let user = tagged("User");
+        assert!(hierarchy.is_assignable_to(&user, &OwnedType::named("string")));
+        assert!(hierarchy.implements_trait(&user, "KeyTrait"));
+        assert!(!hierarchy.is_assignable_to(&OwnedType::named("string"), &user));
+        assert!(!hierarchy.is_assignable_to(&user, &tagged("bool")));
+        assert!(hierarchy.is_assignable_to(&form(user.clone()), &form(user.clone())));
+        assert!(!hierarchy.is_assignable_to(&form(user), &form(tagged("bool"))));
     }
 
     #[test]

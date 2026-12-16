@@ -55,17 +55,37 @@ pub fn required_file_type_diagnostic(
     Some(diagnostic)
 }
 
-/// Editor-side validation shared by generators that require a file mapping.
+pub fn required_form_type_diagnostic(
+    target: &str,
+    configuration_error: Option<&str>,
+    ty: &SimpleType,
+    hierarchy: &TypeHierarchy,
+    source: &str,
+) -> Option<XenoDiagnostic> {
+    let error = configuration_error?;
+    let mut diagnostic =
+        unsupported_target_type_diagnostic(target, ty, hierarchy, source, |name| name != "form")?;
+    diagnostic.message = format!("{target} cannot represent type 'form': {error}");
+    Some(diagnostic)
+}
+
+/// Editor-side validation shared by generators that require target mappings.
 #[derive(Default)]
 pub struct FileTypeValidator {
     target: &'static str,
     configuration_error: Option<String>,
+    form_error: Option<String>,
     source: String,
     hierarchy: TypeHierarchy,
     annotation_depth: usize,
 }
 
 impl FileTypeValidator {
+    pub fn with_form_error(mut self, error: Option<String>) -> Self {
+        self.form_error = error;
+        self
+    }
+
     pub fn new(target: &'static str, configuration_error: Option<String>) -> Self {
         Self {
             target,
@@ -93,7 +113,16 @@ impl<'src> AnalyzerListener<'src> for FileTypeValidator {
                 ty,
                 &self.hierarchy,
                 &self.source,
-            ) {
+            )
+            .or_else(|| {
+                required_form_type_diagnostic(
+                    self.target,
+                    self.form_error.as_deref(),
+                    ty,
+                    &self.hierarchy,
+                    &self.source,
+                )
+            }) {
                 errors.push(diagnostic);
             }
         }
@@ -194,6 +223,30 @@ mod tests {
         generic_params: None,
         parents: None,
     };
+
+    #[test]
+    fn missing_form_mapping_is_independent_of_file_and_ignores_metadata() {
+        let mut validator = FileTypeValidator::new("Test", None)
+            .with_form_error(Some("configure form_type".into()));
+        validator.set_source("form file");
+        for ty in crate::semantic::BUILTIN_TYPES {
+            validator.hierarchy.insert_semantic_type(ty);
+        }
+        let name = TokenData::new(0, 4);
+        let file = SimpleType::Identifier(TokenData::new(5, 9), None);
+        let forms = SimpleType::Array(name, Some(vec![file.clone()]));
+        let mut errors = Vec::new();
+        validator.on_simple_type(&file, &mut errors);
+        validator.on_before_annotation(&name, &[], &mut errors);
+        validator.on_simple_type(&forms, &mut errors);
+        validator.on_after_annotation(&name, &[], &mut errors);
+        assert!(errors.is_empty());
+        validator.on_simple_type(&forms, &mut errors);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].location, name);
+        assert_eq!(errors[0].severity, XenoDiagSeverity::Err);
+        assert!(errors[0].message.contains("configure form_type"));
+    }
 
     #[test]
     fn required_file_mapping_checks_aliases_arrays_and_generic_arguments_only_in_values() {
